@@ -101,7 +101,7 @@ namespace wp
 		buoyancy.linearDrag = ReadF("Buoyancy", "LinearDrag", buoyancy.linearDrag);
 		buoyancy.maxForceFraction = ReadF("Buoyancy", "MaxForceFraction", buoyancy.maxForceFraction);
 
-		if (cbSlot == 12) log::warn("ConstantBufferSlot 12 collides with the game's per-frame buffer; use 13");
+		if (cbSlot == 12 || cbSlot == 13) log::warn("ConstantBufferSlot {} is used by the game / Community Shaders; use 11", cbSlot);
 		if (cbSlot > 13) {
 			log::warn("ConstantBufferSlot {} is above 13; clamping", cbSlot);
 			cbSlot = 13;

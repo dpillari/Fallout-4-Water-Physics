@@ -4,7 +4,7 @@
 #define WP_SRV_REG t64
 #endif
 #ifndef WP_CB_REG
-#define WP_CB_REG b13   // b12 is the game's per-frame buffer
+#define WP_CB_REG b11   // b12 = game per-frame, b13 = Community Shaders shared data
 #endif
 
 cbuffer WaterPhysicsCB : register(WP_CB_REG)

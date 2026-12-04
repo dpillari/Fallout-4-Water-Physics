@@ -23,7 +23,7 @@ namespace wp
 		// [Rendering]
 		bool  injectEnabled{ true };
 		int   srvSlot{ 64 };                 // texture slot (t#) the heightfield is bound to
-		int   cbSlot{ 13 };                  // constant buffer slot (b#), <= 13; b12 is the game's per-frame buffer
+		int   cbSlot{ 11 };                  // constant buffer slot (b#), <= 13; b11 is free in vanilla and Community Shaders water
 		float heightScale{ 1.0f };
 		float normalStrength{ 3.0f };
 		std::set<std::uint64_t> waterVS;     // shader hashes that draw water (found with the hunter)
