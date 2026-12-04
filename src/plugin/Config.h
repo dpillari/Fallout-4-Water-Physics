@@ -1,0 +1,53 @@
+// Config.h — settings from Data/F4SE/Plugins/WaterPhysics/WaterPhysics.ini
+#pragma once
+
+#include "../core/Buoyancy.h"
+#include "../core/WaterSim.h"
+
+#include <cstdint>
+#include <set>
+#include <string>
+
+namespace wp
+{
+	struct Config
+	{
+		// [Simulation]
+		SimSettings sim;
+		float       stepsPerSecond{ 60.0f };
+		float       waterZ{ 0.0f };          // flat plane height used until engine water height is hooked
+		bool        rainTest{ true };        // random drops so you can see the effect with no actor input
+		float       rainDropsPerSecond{ 20.0f };
+		float       playerRadius{ 30.0f };
+
+		// [Rendering]
+		bool  injectEnabled{ true };
+		int   srvSlot{ 64 };                 // texture slot (t#) the heightfield is bound to
+		int   cbSlot{ 13 };                  // constant buffer slot (b#), <= 13; b12 is the game's per-frame buffer
+		float heightScale{ 1.0f };
+		float normalStrength{ 3.0f };
+		std::set<std::uint64_t> waterVS;     // shader hashes that draw water (found with the hunter)
+		std::set<std::uint64_t> waterPS;
+
+		// [Logging]
+		bool dumpAllShadersOnCreate{ false };
+		bool dumpConstantBuffersForWater{ true };
+		int  maxDrawsPerCapture{ 20000 };
+
+		// [Buoyancy]
+		BuoyancySettings buoyancy;
+		bool             buoyancyEnabled{ false };  // needs GameGlue Havok code filled in
+
+		static Config& Get()
+		{
+			static Config c;
+			return c;
+		}
+
+		void Load();
+		void AppendWaterShader(char a_type, std::uint64_t a_hash);  // writes back to the INI
+	};
+
+	std::string HashStr(std::uint64_t a_hash);
+	std::uint64_t ParseHash(const std::string& a_str);
+}

@@ -1,0 +1,306 @@
+#include "WaterRender.h"
+
+#include "Config.h"
+#include "D3DHooks.h"
+#include "GameGlue.h"
+#include "Log.h"
+
+#include <Windows.h>
+#include <d3dcompiler.h>
+#include <wrl/client.h>
+
+#include <atomic>
+#include <chrono>
+#include <thread>
+#include <format>
+#include <mutex>
+#include <random>
+#include <unordered_map>
+
+using Microsoft::WRL::ComPtr;
+
+namespace wp::render
+{
+	namespace
+	{
+		// Must match cbuffer WaterPhysicsCB in shaders/WaterInject.hlsli
+		struct alignas(16) CBData
+		{
+			float grid[4];    // originX, originY, cellSize, gridSize
+			float params[4];  // heightScale, normalStrength, time, enabled
+			float water[4];   // waterZ, 0, 0, 0
+			float pad[4];
+		};
+
+		ID3D11Device*                    g_dev{};
+		ComPtr<ID3D11Texture2D>          g_tex;
+		ComPtr<ID3D11ShaderResourceView> g_srv;
+		ComPtr<ID3D11Buffer>             g_cb;
+
+		std::unique_ptr<WaterSim>       g_sim;
+		std::mutex                      g_snapMutex;
+		std::shared_ptr<const WaterSim> g_snapshot;
+
+		double                                g_accum{ 0 }, g_time{ 0 };
+		std::chrono::steady_clock::time_point g_last;
+		bool                                  g_havePlayer{ false };
+		Vec3                                  g_lastPlayer;
+		std::mt19937                          g_rng{ 1234 };
+		bool                                  g_dirty{ false };
+
+		std::unordered_map<std::uint64_t, ComPtr<ID3D11VertexShader>> g_replVS;
+		std::unordered_map<std::uint64_t, ComPtr<ID3D11PixelShader>>  g_replPS;
+		std::mutex                                                    g_replMutex;
+		std::atomic<unsigned>                                         g_replGeneration{ 0 };
+
+		std::filesystem::path ShaderDir() { return log::BaseDir() / "Shaders"; }
+
+		ComPtr<ID3DBlob> Compile(const std::filesystem::path& a_file, const char* a_target)
+		{
+			const auto& cfg = Config::Get();
+			const auto  srv = std::format("t{}", cfg.srvSlot);
+			const auto  cb = std::format("b{}", cfg.cbSlot);
+			const D3D_SHADER_MACRO defines[] = {
+				{ "WP_SRV_REG", srv.c_str() },
+				{ "WP_CB_REG", cb.c_str() },
+				{ nullptr, nullptr }
+			};
+			ComPtr<ID3DBlob> code, err;
+			const HRESULT    hr = D3DCompileFromFile(a_file.wstring().c_str(), defines, D3D_COMPILE_STANDARD_FILE_INCLUDE,
+				   "main", a_target, D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &code, &err);
+			if (FAILED(hr)) {
+				log::error("compile {} failed: {}", a_file.string(), err ? static_cast<const char*>(err->GetBufferPointer()) : "no message");
+				return nullptr;
+			}
+			return code;
+		}
+
+		void UploadCB(ID3D11DeviceContext* a_ctx)
+		{
+			const auto& cfg = Config::Get();
+			CBData      d{};
+			d.grid[0] = g_sim->OriginX();
+			d.grid[1] = g_sim->OriginY();
+			d.grid[2] = g_sim->Settings().cellSize;
+			d.grid[3] = static_cast<float>(g_sim->Settings().gridSize);
+			d.params[0] = cfg.heightScale;
+			d.params[1] = cfg.normalStrength;
+			d.params[2] = static_cast<float>(g_time);
+			d.params[3] = 1.0f;
+			d.water[0] = cfg.waterZ;
+			D3D11_MAPPED_SUBRESOURCE m{};
+			if (SUCCEEDED(a_ctx->Map(g_cb.Get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &m))) {
+				memcpy(m.pData, &d, sizeof(d));
+				a_ctx->Unmap(g_cb.Get(), 0);
+			}
+		}
+
+		void UploadHeights(ID3D11DeviceContext* a_ctx)
+		{
+			const int                n = g_sim->Settings().gridSize;
+			D3D11_MAPPED_SUBRESOURCE m{};
+			if (FAILED(a_ctx->Map(g_tex.Get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &m))) return;
+			const float* src = g_sim->HeightData();
+			for (int y = 0; y < n; ++y) {
+				memcpy(static_cast<std::uint8_t*>(m.pData) + static_cast<std::size_t>(y) * m.RowPitch, src + static_cast<std::size_t>(y) * n, n * sizeof(float));
+			}
+			a_ctx->Unmap(g_tex.Get(), 0);
+		}
+
+		void SimStep()
+		{
+			const auto& cfg = Config::Get();
+
+			Vec3 p;
+			if (game::GetPlayerPosition(p)) {
+				g_sim->Recenter(p.x, p.y);
+				const float waterZ = game::GetWaterHeight(p, cfg.waterZ);
+				// Player as a sphere centred ~half a radius above the feet.
+				Vec3 c{ p.x, p.y, p.z + cfg.playerRadius * 0.5f };
+				g_sim->MoveSphere(g_havePlayer ? g_lastPlayer : c, c, cfg.playerRadius, waterZ);
+				g_lastPlayer = c;
+				g_havePlayer = true;
+			}
+
+			for (const auto& m : game::DrainSphereMoves()) g_sim->MoveSphere(m.from, m.to, m.radius, m.waterZ);
+			for (const auto& i : game::DrainImpulses()) g_sim->AddImpulse(i.x, i.y, i.radius, i.strength);
+
+			if (cfg.rainTest && cfg.rainDropsPerSecond > 0.0f) {
+				std::poisson_distribution<int> drops(cfg.rainDropsPerSecond / cfg.stepsPerSecond);
+				const float                    span = g_sim->Settings().gridSize * g_sim->Settings().cellSize;
+				std::uniform_real_distribution<float> u(0.0f, 1.0f);
+				for (int k = drops(g_rng); k > 0; --k) {
+					g_sim->AddImpulse(g_sim->OriginX() + u(g_rng) * span, g_sim->OriginY() + u(g_rng) * span,
+						g_sim->Settings().cellSize * 2.5f, -3.0f);
+				}
+			}
+
+			g_sim->Step();
+		}
+	}
+
+	void Init(ID3D11Device* a_device, ID3D11DeviceContext*)
+	{
+		g_dev = a_device;
+		const auto& cfg = Config::Get();
+		g_sim = std::make_unique<WaterSim>(cfg.sim);
+		const int n = g_sim->Settings().gridSize;
+
+		D3D11_TEXTURE2D_DESC td{};
+		td.Width = td.Height = n;
+		td.MipLevels = td.ArraySize = 1;
+		td.Format = DXGI_FORMAT_R32_FLOAT;
+		td.SampleDesc.Count = 1;
+		td.Usage = D3D11_USAGE_DYNAMIC;
+		td.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+		td.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
+		if (FAILED(g_dev->CreateTexture2D(&td, nullptr, &g_tex)) || FAILED(g_dev->CreateShaderResourceView(g_tex.Get(), nullptr, &g_srv))) {
+			log::error("failed to create height texture");
+		}
+
+		D3D11_BUFFER_DESC bd{};
+		bd.ByteWidth = sizeof(CBData);
+		bd.Usage = D3D11_USAGE_DYNAMIC;
+		bd.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
+		bd.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
+		if (FAILED(g_dev->CreateBuffer(&bd, nullptr, &g_cb))) log::error("failed to create constant buffer");
+
+		g_last = std::chrono::steady_clock::now();
+		ReloadShaders();
+		log::info("render init: {}x{} height texture at t{}, cbuffer at b{}", n, n, cfg.srvSlot, cfg.cbSlot);
+	}
+
+	void Frame(ID3D11DeviceContext* a_ctx)
+	{
+		if (!g_sim || !g_tex) return;
+		const auto now = std::chrono::steady_clock::now();
+		double     dt = std::chrono::duration<double>(now - g_last).count();
+		g_last = now;
+		dt = std::min(dt, 0.25);  // after a loading screen, don't try to catch up
+		if (game::IsPaused()) return;
+
+		const double step = 1.0 / std::max(1.0f, Config::Get().stepsPerSecond);
+		g_accum += dt;
+		int steps = 0;
+		while (g_accum >= step && steps < 8) {
+			SimStep();
+			g_accum -= step;
+			g_time += step;
+			++steps;
+		}
+		if (steps > 0) {
+			{
+				auto snap = std::make_shared<const WaterSim>(*g_sim);
+				std::lock_guard l(g_snapMutex);
+				g_snapshot = std::move(snap);
+			}
+			UploadHeights(a_ctx);
+			UploadCB(a_ctx);
+		}
+	}
+
+	bool BindForWaterDraw(ID3D11DeviceContext* a_ctx, std::uint64_t a_vs, std::uint64_t a_ps,
+		ID3D11VertexShader* a_vsPtr, ID3D11PixelShader* a_psPtr, Restore& a_r)
+	{
+		if (!g_srv || !g_cb) return false;
+		const auto& cfg = Config::Get();
+		const UINT  t = static_cast<UINT>(cfg.srvSlot);
+		const UINT  b = static_cast<UINT>(cfg.cbSlot);
+
+		// Save whatever the game had in our slots so later draws are untouched.
+		a_ctx->VSGetShaderResources(t, 1, &a_r.vsSRV);
+		a_ctx->PSGetShaderResources(t, 1, &a_r.psSRV);
+		a_ctx->VSGetConstantBuffers(b, 1, &a_r.vsCB);
+		a_ctx->PSGetConstantBuffers(b, 1, &a_r.psCB);
+
+		ID3D11ShaderResourceView* srv = g_srv.Get();
+		ID3D11Buffer*             cb = g_cb.Get();
+		a_ctx->VSSetShaderResources(t, 1, &srv);
+		a_ctx->PSSetShaderResources(t, 1, &srv);
+		a_ctx->VSSetConstantBuffers(b, 1, &cb);
+		a_ctx->PSSetConstantBuffers(b, 1, &cb);
+
+		std::lock_guard l(g_replMutex);
+		if (auto it = g_replVS.find(a_vs); it != g_replVS.end()) {
+			a_r.origVS = a_vsPtr;
+			a_r.swappedVS = true;
+			d3d::SetVSRaw(a_ctx, it->second.Get());
+		}
+		if (auto it = g_replPS.find(a_ps); it != g_replPS.end()) {
+			a_r.origPS = a_psPtr;
+			a_r.swappedPS = true;
+			d3d::SetPSRaw(a_ctx, it->second.Get());
+		}
+		return true;
+	}
+
+	void AfterWaterDraw(ID3D11DeviceContext* a_ctx, Restore& a_r)
+	{
+		const auto& cfg = Config::Get();
+		const UINT  t = static_cast<UINT>(cfg.srvSlot);
+		const UINT  b = static_cast<UINT>(cfg.cbSlot);
+		a_ctx->VSSetShaderResources(t, 1, &a_r.vsSRV);
+		a_ctx->PSSetShaderResources(t, 1, &a_r.psSRV);
+		a_ctx->VSSetConstantBuffers(b, 1, &a_r.vsCB);
+		a_ctx->PSSetConstantBuffers(b, 1, &a_r.psCB);
+		for (IUnknown* p : { static_cast<IUnknown*>(a_r.vsSRV), static_cast<IUnknown*>(a_r.psSRV),
+				 static_cast<IUnknown*>(a_r.vsCB), static_cast<IUnknown*>(a_r.psCB) }) {
+			if (p) p->Release();
+		}
+		if (a_r.swappedVS) d3d::SetVSRaw(a_ctx, a_r.origVS);
+		if (a_r.swappedPS) d3d::SetPSRaw(a_ctx, a_r.origPS);
+	}
+
+	void ReloadShaders()
+	{
+		if (!g_dev) return;
+		// Compile on a worker thread so the game doesn't freeze; until a shader is ready,
+		// that water variant simply draws vanilla. A newer reload cancels an older one.
+		const unsigned gen = ++g_replGeneration;
+		{
+			std::lock_guard l(g_replMutex);
+			g_replVS.clear();
+			g_replPS.clear();
+		}
+		const auto vsList = Config::Get().waterVS;
+		const auto psList = Config::Get().waterPS;
+		std::thread([gen, vsList, psList] {
+			const auto dir = ShaderDir() / "replace";
+			int        ok = 0, failed = 0;
+			auto       work = [&](std::uint64_t a_hash, bool a_vs) {
+                if (g_replGeneration != gen) return;
+                const auto f = dir / std::format("{}_{}.hlsl", a_vs ? "vs" : "ps", HashStr(a_hash));
+                if (!std::filesystem::exists(f)) return;
+                auto code = Compile(f, a_vs ? "vs_5_0" : "ps_5_0");
+                if (!code) {
+                    ++failed;
+                    return;
+                }
+                std::lock_guard l(g_replMutex);
+                if (g_replGeneration != gen) return;
+                if (a_vs) {
+                    ComPtr<ID3D11VertexShader> vs;
+                    if (SUCCEEDED(g_dev->CreateVertexShader(code->GetBufferPointer(), code->GetBufferSize(), nullptr, &vs))) {
+                        g_replVS[a_hash] = vs;
+                        ++ok;
+                    }
+                } else {
+                    ComPtr<ID3D11PixelShader> ps;
+                    if (SUCCEEDED(g_dev->CreatePixelShader(code->GetBufferPointer(), code->GetBufferSize(), nullptr, &ps))) {
+                        g_replPS[a_hash] = ps;
+                        ++ok;
+                    }
+                }
+			};
+			for (auto h : vsList) work(h, true);
+			for (auto h : psList) work(h, false);
+			log::info("replacement shaders ready: {} compiled, {} failed (failed ones stay vanilla; see errors above)", ok, failed);
+		}).detach();
+	}
+
+	std::shared_ptr<const WaterSim> Snapshot()
+	{
+		std::lock_guard l(g_snapMutex);
+		return g_snapshot;
+	}
+}

@@ -1,0 +1,117 @@
+#include "Config.h"
+#include "Log.h"
+
+#include <Windows.h>
+
+#include <cctype>
+#include <format>
+#include <sstream>
+
+namespace wp
+{
+	namespace
+	{
+		std::string IniPath()
+		{
+			return std::filesystem::absolute(log::BaseDir() / "WaterPhysics.ini").string();
+		}
+
+		std::string ReadStr(const char* a_sec, const char* a_key, const char* a_def)
+		{
+			char buf[4096]{};
+			GetPrivateProfileStringA(a_sec, a_key, a_def, buf, sizeof(buf), IniPath().c_str());
+			std::string s = buf;
+			if (const auto c = s.find(';'); c != std::string::npos) s.resize(c);  // inline comments
+			while (!s.empty() && isspace(static_cast<unsigned char>(s.back()))) s.pop_back();
+			return s;
+		}
+		float ReadF(const char* a_sec, const char* a_key, float a_def)
+		{
+			const auto s = ReadStr(a_sec, a_key, "");
+			if (s.empty()) return a_def;
+			try { return std::stof(s); } catch (...) { return a_def; }
+		}
+		int ReadI(const char* a_sec, const char* a_key, int a_def)
+		{
+			const auto s = ReadStr(a_sec, a_key, "");
+			if (s.empty()) return a_def;
+			try { return std::stoi(s); } catch (...) { return a_def; }
+		}
+		bool ReadB(const char* a_sec, const char* a_key, bool a_def) { return ReadI(a_sec, a_key, a_def ? 1 : 0) != 0; }
+
+		std::set<std::uint64_t> ReadHashList(const char* a_sec, const char* a_key)
+		{
+			std::set<std::uint64_t> out;
+			std::stringstream ss(ReadStr(a_sec, a_key, ""));
+			std::string tok;
+			while (std::getline(ss, tok, ',')) {
+				if (const auto h = ParseHash(tok)) out.insert(h);
+			}
+			return out;
+		}
+	}
+
+	std::string HashStr(std::uint64_t a_hash) { return std::format("{:016X}", a_hash); }
+
+	std::uint64_t ParseHash(const std::string& a_str)
+	{
+		std::string s;
+		for (char c : a_str)
+			if (!isspace(static_cast<unsigned char>(c))) s += c;
+		if (s.starts_with("0x") || s.starts_with("0X")) s = s.substr(2);
+		if (s.empty()) return 0;
+		try { return std::stoull(s, nullptr, 16); } catch (...) { return 0; }
+	}
+
+	void Config::Load()
+	{
+		sim.gridSize = ReadI("Simulation", "GridSize", sim.gridSize);
+		sim.cellSize = ReadF("Simulation", "CellSize", sim.cellSize);
+		sim.damping = ReadF("Simulation", "Damping", sim.damping);
+		sim.stiffness = ReadF("Simulation", "Stiffness", sim.stiffness);
+		sim.smoothing = ReadF("Simulation", "Smoothing", sim.smoothing);
+		sim.restore = ReadF("Simulation", "Restore", sim.restore);
+		sim.displacementScale = ReadF("Simulation", "DisplacementScale", sim.displacementScale);
+		sim.maxHeight = ReadF("Simulation", "MaxHeight", sim.maxHeight);
+		stepsPerSecond = ReadF("Simulation", "StepsPerSecond", stepsPerSecond);
+		waterZ = ReadF("Simulation", "WaterZ", waterZ);
+		rainTest = ReadB("Simulation", "RainTest", rainTest);
+		rainDropsPerSecond = ReadF("Simulation", "RainDropsPerSecond", rainDropsPerSecond);
+		playerRadius = ReadF("Simulation", "PlayerRadius", playerRadius);
+
+		injectEnabled = ReadB("Rendering", "Inject", injectEnabled);
+		srvSlot = ReadI("Rendering", "HeightTextureSlot", srvSlot);
+		cbSlot = ReadI("Rendering", "ConstantBufferSlot", cbSlot);
+		heightScale = ReadF("Rendering", "HeightScale", heightScale);
+		normalStrength = ReadF("Rendering", "NormalStrength", normalStrength);
+		waterVS = ReadHashList("Rendering", "WaterVertexShaders");
+		waterPS = ReadHashList("Rendering", "WaterPixelShaders");
+
+		dumpAllShadersOnCreate = ReadB("Logging", "DumpAllShadersOnCreate", dumpAllShadersOnCreate);
+		dumpConstantBuffersForWater = ReadB("Logging", "DumpConstantBuffersForWater", dumpConstantBuffersForWater);
+		maxDrawsPerCapture = ReadI("Logging", "MaxDrawsPerCapture", maxDrawsPerCapture);
+
+		buoyancyEnabled = ReadB("Buoyancy", "Enabled", buoyancyEnabled);
+		buoyancy.density = ReadF("Buoyancy", "Density", buoyancy.density);
+		buoyancy.linearDrag = ReadF("Buoyancy", "LinearDrag", buoyancy.linearDrag);
+		buoyancy.maxForceFraction = ReadF("Buoyancy", "MaxForceFraction", buoyancy.maxForceFraction);
+
+		if (cbSlot == 12) log::warn("ConstantBufferSlot 12 collides with the game's per-frame buffer; use 13");
+		if (cbSlot > 13) {
+			log::warn("ConstantBufferSlot {} is above 13; clamping", cbSlot);
+			cbSlot = 13;
+		}
+		log::info("config: grid {}x{} cell {:.1f}, water VS {} / PS {} hashes, inject={}",
+			sim.gridSize, sim.gridSize, sim.cellSize, waterVS.size(), waterPS.size(), injectEnabled);
+	}
+
+	void Config::AppendWaterShader(char a_type, std::uint64_t a_hash)
+	{
+		auto&       set = a_type == 'V' ? waterVS : waterPS;
+		const char* key = a_type == 'V' ? "WaterVertexShaders" : "WaterPixelShaders";
+		set.insert(a_hash);
+		std::string joined;
+		for (auto h : set) joined += (joined.empty() ? "" : ",") + HashStr(h);
+		WritePrivateProfileStringA("Rendering", key, joined.c_str(), IniPath().c_str());
+	}
+}

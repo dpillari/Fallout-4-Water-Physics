@@ -1,0 +1,5 @@
+build/
+build-tests/
+lib/
+.xmake/
+vsxmake*/

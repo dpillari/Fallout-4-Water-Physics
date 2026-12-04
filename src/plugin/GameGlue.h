@@ -1,0 +1,42 @@
+// GameGlue.h — everything that touches Fallout 4 engine classes (CommonLibF4).
+//
+// This is the only file that depends on reverse-engineered game layouts.
+// Items marked RE-VERIFY use CommonLibF4 names that differ between forks /
+// game versions; items marked RE-TODO need an Address Library ID you look up.
+// Everything else in the plugin works without them (rain test + player wake).
+#pragma once
+
+#include "../core/WaterSim.h"
+
+#include <string>
+#include <vector>
+
+namespace wp::game
+{
+	struct SphereMove
+	{
+		Vec3  from, to;
+		float radius{ 30.0f };
+		float waterZ{ 0.0f };
+	};
+
+	struct Impulse
+	{
+		float x{ 0 }, y{ 0 }, radius{ 50.0f }, strength{ -10.0f };
+	};
+
+	void Install();  // main-thread hooks (RE-TODO)
+
+	bool  GetPlayerPosition(Vec3& a_out);  // feet position, game units
+	float GetWaterHeight(const Vec3& a_pos, float a_fallback);
+	bool  IsPaused();
+
+	// Filled on the main thread, drained by the sim on the render thread.
+	void                    PushSphereMove(const SphereMove& a_m);
+	void                    PushImpulse(const Impulse& a_i);
+	std::vector<SphereMove> DrainSphereMoves();
+	std::vector<Impulse>    DrainImpulses();
+
+	void CalibrateWaterZ();                     // Ctrl+F10
+	void AppendDebugInfo(std::string& a_out);   // player position etc. for capture logs
+}

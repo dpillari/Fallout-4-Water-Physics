@@ -1,0 +1,219 @@
+#include "WaterSim.h"
+
+#include <algorithm>
+#include <cmath>
+
+namespace wp
+{
+	WaterSim::WaterSim(const SimSettings& a_settings) :
+		_s(a_settings)
+	{
+		_s.gridSize = std::max(16, _s.gridSize);
+		_s.stiffness = std::clamp(_s.stiffness, 0.0f, 2.0f);  // > 2 is unstable
+		const auto n = static_cast<std::size_t>(_s.gridSize) * _s.gridSize;
+		_h.assign(n, 0.0f);
+		_v.assign(n, 0.0f);
+		_scratch.assign(n, 0.0f);
+		_sponge.assign(n, 1.0f);
+
+		// Edge sponge: velocity damping ramps up toward the border so waves
+		// fade out instead of bouncing off the edge of the simulated area.
+		const int w = std::clamp(_s.spongeWidth, 0, _s.gridSize / 4);
+		for (int y = 0; y < _s.gridSize; ++y) {
+			for (int x = 0; x < _s.gridSize; ++x) {
+				const int edge = std::min({ x, y, _s.gridSize - 1 - x, _s.gridSize - 1 - y });
+				if (edge < w) {
+					const float t = static_cast<float>(edge) / static_cast<float>(w);  // 0 at border
+					_sponge[Idx(x, y)] = 0.80f + 0.20f * t * t;
+				}
+			}
+		}
+	}
+
+	float WaterSim::At(const std::vector<float>& a_buf, int a_x, int a_y) const
+	{
+		a_x = std::clamp(a_x, 0, _s.gridSize - 1);
+		a_y = std::clamp(a_y, 0, _s.gridSize - 1);
+		return a_buf[Idx(a_x, a_y)];
+	}
+
+	bool WaterSim::Recenter(float a_worldX, float a_worldY)
+	{
+		const float half = 0.5f * _s.gridSize * _s.cellSize;
+		const float newOX = std::floor((a_worldX - half) / _s.cellSize) * _s.cellSize;
+		const float newOY = std::floor((a_worldY - half) / _s.cellSize) * _s.cellSize;
+
+		if (!_placed) {
+			_originX = newOX;
+			_originY = newOY;
+			_placed = true;
+			return true;
+		}
+
+		const int dx = static_cast<int>(std::lround((newOX - _originX) / _s.cellSize));
+		const int dy = static_cast<int>(std::lround((newOY - _originY) / _s.cellSize));
+		if (dx == 0 && dy == 0) {
+			return false;
+		}
+
+		auto shift = [&](std::vector<float>& a_buf) {
+			std::fill(_scratch.begin(), _scratch.end(), 0.0f);
+			for (int y = 0; y < _s.gridSize; ++y) {
+				const int sy = y + dy;
+				if (sy < 0 || sy >= _s.gridSize) continue;
+				for (int x = 0; x < _s.gridSize; ++x) {
+					const int sx = x + dx;
+					if (sx < 0 || sx >= _s.gridSize) continue;
+					_scratch[Idx(x, y)] = a_buf[Idx(sx, sy)];
+				}
+			}
+			a_buf.swap(_scratch);
+		};
+		shift(_h);
+		shift(_v);
+
+		_originX = newOX;
+		_originY = newOY;
+		return true;
+	}
+
+	void WaterSim::Step()
+	{
+		const int n = _s.gridSize;
+
+		// Velocity update from neighbour average (reads _h only).
+		for (int y = 0; y < n; ++y) {
+			for (int x = 0; x < n; ++x) {
+				const int   i = Idx(x, y);
+				const float avg = 0.25f * (At(_h, x - 1, y) + At(_h, x + 1, y) +
+										   At(_h, x, y - 1) + At(_h, x, y + 1));
+				float v = _v[i] + (avg - _h[i]) * _s.stiffness;
+				v *= _s.damping * _sponge[i];
+				_v[i] = v;
+				_scratch[i] = avg;
+			}
+		}
+
+		// Height update.
+		for (std::size_t i = 0; i < _h.size(); ++i) {
+			float h = _h[i] + _v[i];
+			h += _s.smoothing * (_scratch[i] - h);
+			h *= _s.restore;
+			if (!std::isfinite(h)) {  // never let a bad input poison the grid
+				h = 0.0f;
+				_v[i] = 0.0f;
+			}
+			_h[i] = std::clamp(h, -_s.maxHeight, _s.maxHeight);
+		}
+	}
+
+	// Length of the vertical column through a sphere (at horizontal distance^2
+	// a_dist2 from its centre) that lies below the water plane.
+	float WaterSim::ColumnBelowWater(float a_dist2, float a_r, float a_cz, float a_waterZ)
+	{
+		const float r2 = a_r * a_r;
+		if (a_dist2 >= r2) return 0.0f;
+		const float halfChord = std::sqrt(r2 - a_dist2);
+		const float bottom = a_cz - halfChord;
+		const float top = std::min(a_cz + halfChord, a_waterZ);
+		return std::max(0.0f, top - bottom);
+	}
+
+	void WaterSim::MoveSphere(const Vec3& a_old, const Vec3& a_new, float a_radius, float a_waterZ)
+	{
+		if (a_radius <= 0.0f || !_placed) return;
+
+		const float minX = std::min(a_old.x, a_new.x) - a_radius;
+		const float maxX = std::max(a_old.x, a_new.x) + a_radius;
+		const float minY = std::min(a_old.y, a_new.y) - a_radius;
+		const float maxY = std::max(a_old.y, a_new.y) + a_radius;
+
+		const int x0 = std::max(0, static_cast<int>(std::floor((minX - _originX) / _s.cellSize)));
+		const int x1 = std::min(_s.gridSize - 1, static_cast<int>(std::floor((maxX - _originX) / _s.cellSize)));
+		const int y0 = std::max(0, static_cast<int>(std::floor((minY - _originY) / _s.cellSize)));
+		const int y1 = std::min(_s.gridSize - 1, static_cast<int>(std::floor((maxY - _originY) / _s.cellSize)));
+		if (x0 > x1 || y0 > y1) return;
+
+		for (int y = y0; y <= y1; ++y) {
+			const float wy = _originY + (y + 0.5f) * _s.cellSize;
+			for (int x = x0; x <= x1; ++x) {
+				const float wx = _originX + (x + 0.5f) * _s.cellSize;
+
+				const float dOld = (wx - a_old.x) * (wx - a_old.x) + (wy - a_old.y) * (wy - a_old.y);
+				const float dNew = (wx - a_new.x) * (wx - a_new.x) + (wy - a_new.y) * (wy - a_new.y);
+
+				// Water returns where the body left, and is pushed away where it arrived.
+				const float delta = ColumnBelowWater(dOld, a_radius, a_old.z, a_waterZ) -
+				                    ColumnBelowWater(dNew, a_radius, a_new.z, a_waterZ);
+				if (delta != 0.0f) {
+					float& h = _h[Idx(x, y)];
+					h = std::clamp(h + delta * _s.displacementScale, -_s.maxHeight, _s.maxHeight);
+				}
+			}
+		}
+	}
+
+	void WaterSim::AddImpulse(float a_worldX, float a_worldY, float a_radius, float a_strength)
+	{
+		if (a_radius <= 0.0f || !_placed) return;
+		const float sigma2 = 0.25f * a_radius * a_radius;
+		const int   cx = static_cast<int>(std::floor((a_worldX - _originX) / _s.cellSize));
+		const int   cy = static_cast<int>(std::floor((a_worldY - _originY) / _s.cellSize));
+		const int   rc = static_cast<int>(std::ceil(a_radius / _s.cellSize));
+
+		for (int y = std::max(0, cy - rc); y <= std::min(_s.gridSize - 1, cy + rc); ++y) {
+			for (int x = std::max(0, cx - rc); x <= std::min(_s.gridSize - 1, cx + rc); ++x) {
+				const float wx = _originX + (x + 0.5f) * _s.cellSize - a_worldX;
+				const float wy = _originY + (y + 0.5f) * _s.cellSize - a_worldY;
+				const float d2 = wx * wx + wy * wy;
+				if (d2 > a_radius * a_radius) continue;
+				_v[Idx(x, y)] += a_strength * std::exp(-d2 / (2.0f * sigma2));
+			}
+		}
+	}
+
+	float WaterSim::SampleHeight(float a_worldX, float a_worldY) const
+	{
+		if (!_placed) return 0.0f;
+		const float gx = (a_worldX - _originX) / _s.cellSize - 0.5f;
+		const float gy = (a_worldY - _originY) / _s.cellSize - 0.5f;
+		if (gx < 0.0f || gy < 0.0f || gx > _s.gridSize - 1 || gy > _s.gridSize - 1) return 0.0f;
+
+		const int   x = static_cast<int>(gx);
+		const int   y = static_cast<int>(gy);
+		const float fx = gx - x;
+		const float fy = gy - y;
+		const float a = At(_h, x, y), b = At(_h, x + 1, y);
+		const float c = At(_h, x, y + 1), d = At(_h, x + 1, y + 1);
+		return (a * (1 - fx) + b * fx) * (1 - fy) + (c * (1 - fx) + d * fx) * fy;
+	}
+
+	Vec3 WaterSim::SampleNormal(float a_worldX, float a_worldY) const
+	{
+		const float e = _s.cellSize;
+		const float dhdx = (SampleHeight(a_worldX + e, a_worldY) - SampleHeight(a_worldX - e, a_worldY)) / (2 * e);
+		const float dhdy = (SampleHeight(a_worldX, a_worldY + e) - SampleHeight(a_worldX, a_worldY - e)) / (2 * e);
+		const float len = std::sqrt(dhdx * dhdx + dhdy * dhdy + 1.0f);
+		return { -dhdx / len, -dhdy / len, 1.0f / len };
+	}
+
+	double WaterSim::TotalVolume() const
+	{
+		double s = 0;
+		for (float h : _h) s += h;
+		return s * _s.cellSize * _s.cellSize;
+	}
+
+	double WaterSim::TotalEnergy() const
+	{
+		double s = 0;
+		for (std::size_t i = 0; i < _h.size(); ++i) s += double(_h[i]) * _h[i] + double(_v[i]) * _v[i];
+		return s;
+	}
+
+	void WaterSim::Clear()
+	{
+		std::fill(_h.begin(), _h.end(), 0.0f);
+		std::fill(_v.begin(), _v.end(), 0.0f);
+	}
+}

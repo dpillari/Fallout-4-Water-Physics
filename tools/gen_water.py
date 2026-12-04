@@ -1,0 +1,113 @@
+"""Generate WaterPhysics replacement shaders for every Fallout 4 water shader.
+
+Usage:
+  python ba2.py "Fallout4 - Shaders.ba2" extracted
+  python gen_water.py extracted/ShadersFX/Shaders011.fxp out
+  (copy out/Shaders/replace/* and the two lines of out/ini_lines.txt into the mod)
+
+Outputs (to argv[2]):
+  Shaders/replace/vs_<HASH>.hlsl, ps_<HASH>.hlsl  - decompiled + physics injected
+  vanilla_asm/<vs|ps>_<HASH>.asm                   - original disassembly for reference
+  water_shaders.csv                                - index, type, hash, hook info
+  ini_lines.txt                                    - WaterVertexShaders= / WaterPixelShaders=
+"""
+import csv, os, struct, sys
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import decompile as dc, dxbc, sm5  # noqa: E401
+
+
+def fnv1a64(b):
+    h = 0xcbf29ce484222325
+    for x in b:
+        h ^= x
+        h = (h * 0x100000001b3) & 0xFFFFFFFFFFFFFFFF
+    return h
+
+
+def records(data):
+    """Split an .fxp into shaders. Each shader is preceded by a 0x11223344 record header;
+    a 20-byte group header (5 counts: VS, HS, DS, PS, CS) starts each engine shader type."""
+    out, i, prev_end, group = [], 0, 0, -1
+    while True:
+        j = data.find(b'DXBC', i)
+        if j < 0:
+            return out
+        m = data.rfind(b'\x44\x33\x22\x11', max(0, j - 128), j)
+        if m - prev_end > 0:
+            group += 1
+        size = struct.unpack_from('<I', data, j + 24)[0]
+        info = dxbc.shader_info(data[j:j + size])
+        info.update(group=group, offset=j, size=size)
+        out.append(info)
+        prev_end = i = j + size
+
+
+def find_water_group(recs):
+    """Water group: vertex shaders whose only inputs are POSITION (+TEXCOORD0/COLOR0) and that
+    output a camera-relative POSITION0; pixel shaders sampling t4/t5/t6 normal maps."""
+    from collections import Counter
+    score = Counter()
+    for r in recs:
+        if r['type'] == 'vs' and any(o['name'] == 'POSITION' for o in r.get('outputs', [])) and \
+                all(e['name'] in ('POSITION', 'TEXCOORD', 'COLOR') for e in r.get('inputs', [])):
+            score[r['group']] += 1
+    return score.most_common(1)[0][0]
+
+
+fxp, out = sys.argv[1], sys.argv[2]
+data = open(fxp, 'rb').read()
+recs = records(data)
+gid = int(sys.argv[3]) if len(sys.argv) > 3 else find_water_group(recs)
+print('water shader group:', gid)
+water = [r for r in recs if r['group'] == gid]
+
+os.makedirs(os.path.join(out, 'Shaders', 'replace'), exist_ok=True)
+os.makedirs(os.path.join(out, 'vanilla_asm'), exist_ok=True)
+rows, vs_hashes, ps_hashes = [], [], []
+
+for k, r in enumerate(water):
+    blob = data[r['offset']:r['offset'] + r['size']]
+    h = '%016X' % fnv1a64(blob)
+    D = dc.Decompiler(blob)
+    D.collect()
+    asm = sm5.disassemble(D.code)
+    open(os.path.join(out, 'vanilla_asm', '%s_%s.asm' % (D.kind, h)), 'w').write(asm)
+
+    hook, code = None, None
+    if D.kind == 'vs':
+        f = dc.find_vs_position(D.ins)
+        if f and 2 in D.cbs and D.cbs[2] >= 3:
+            idx, reg = f
+            code = [
+                'float3 wpRel = float3(dot(cb2[0], r%d), dot(cb2[1], r%d), dot(cb2[2], r%d));  // camera-relative world' % (reg, reg, reg),
+                'float wpH = WP_Height(wpRel.xy + cb12[35].xy);  // cb12[35] = camera world position',
+                'r%d.z += wpH / (abs(cb2[2].z) > 1e-4 ? cb2[2].z : 1.0);  // world-space lift -> object space' % reg,
+            ]
+            hook = 'displace r%d after #%d' % (reg, idx)
+    else:
+        pos = [e for e in D.isig if e['name'] == 'TEXCOORD' and e['idx'] == 0]
+        f = dc.find_ps_normal(D.ins, view_input=pos[0]['reg']) if pos else None
+        if f:
+            idx, nreg = f
+            v = pos[0]['reg']
+            code = [
+                'float2 wpWorldXY = v%d.xy + cb12[35].xy;  // camera-relative position + camera position' % v,
+                '%s = WP_PerturbNormal(%s, wpWorldXY);' % (nreg, nreg),
+            ]
+            hook = 'perturb %s after #%d' % (nreg, idx)
+
+    if code:
+        hlsl = D.build(inject_after=idx, inject_code=code)
+        open(os.path.join(out, 'Shaders', 'replace', '%s_%s.hlsl' % (D.kind, h)), 'w').write(hlsl)
+        lst = vs_hashes if D.kind == 'vs' else ps_hashes
+        if h not in lst:
+            lst.append(h)
+    rows.append(dict(index=k, type=D.kind, hash=h, instructions=r['ninstr'], hook=hook or 'none (no normal map / position path)'))
+
+with open(os.path.join(out, 'water_shaders.csv'), 'w', newline='') as f:
+    w = csv.DictWriter(f, fieldnames=list(rows[0].keys()))
+    w.writeheader()
+    w.writerows(rows)
+open(os.path.join(out, 'ini_lines.txt'), 'w').write(
+    'WaterVertexShaders=%s\nWaterPixelShaders=%s\n' % (','.join(vs_hashes), ','.join(ps_hashes)))
+print('VS replaced', len(vs_hashes), 'PS replaced', len(ps_hashes), 'of', len(water))
