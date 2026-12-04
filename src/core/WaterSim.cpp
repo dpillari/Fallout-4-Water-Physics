@@ -81,17 +81,33 @@ namespace wp
 	{
 		const int n = _s.gridSize;
 
-		// Velocity update from neighbour average (reads _h only).
-		for (int y = 0; y < n; ++y) {
-			for (int x = 0; x < n; ++x) {
-				const int   i = Idx(x, y);
-				const float avg = 0.25f * (At(_h, x - 1, y) + At(_h, x + 1, y) +
-										   At(_h, x, y - 1) + At(_h, x, y + 1));
-				float v = _v[i] + (avg - _h[i]) * _s.stiffness;
-				v *= _s.damping * _sponge[i];
-				_v[i] = v;
-				_scratch[i] = avg;
+		// Velocity update from neighbour average (reads _h only). Interior rows/columns
+		// read neighbours directly; only the 1-cell border uses clamped reads.
+		auto cell = [&](int x, int y, float avg) {
+			const int i = Idx(x, y);
+			float     v = _v[i] + (avg - _h[i]) * _s.stiffness;
+			v *= _s.damping * _sponge[i];
+			_v[i] = v;
+			_scratch[i] = avg;
+		};
+		for (int y = 1; y < n - 1; ++y) {
+			const float* up = &_h[Idx(0, y - 1)];
+			const float* row = &_h[Idx(0, y)];
+			const float* dn = &_h[Idx(0, y + 1)];
+			for (int x = 1; x < n - 1; ++x) {
+				cell(x, y, 0.25f * (row[x - 1] + row[x + 1] + up[x] + dn[x]));
 			}
+		}
+		auto edge = [&](int x, int y) {
+			cell(x, y, 0.25f * (At(_h, x - 1, y) + At(_h, x + 1, y) + At(_h, x, y - 1) + At(_h, x, y + 1)));
+		};
+		for (int x = 0; x < n; ++x) {
+			edge(x, 0);
+			edge(x, n - 1);
+		}
+		for (int y = 1; y < n - 1; ++y) {
+			edge(0, y);
+			edge(n - 1, y);
 		}
 
 		// Height update.
