@@ -299,6 +299,13 @@ namespace wp::render
 		}).detach();
 	}
 
+	void ReplacementCounts(int& a_vs, int& a_ps)
+	{
+		std::lock_guard l(g_replMutex);
+		a_vs = static_cast<int>(g_replVS.size());
+		a_ps = static_cast<int>(g_replPS.size());
+	}
+
 	std::shared_ptr<const WaterSim> Snapshot()
 	{
 		std::lock_guard l(g_snapMutex);

@@ -65,6 +65,11 @@ namespace wp
 
 	void Config::Load()
 	{
+		if (!std::filesystem::exists(IniPath())) {
+			log::warn("INI not found at {} - using defaults (no water shaders known!)", IniPath());
+		} else {
+			log::info("INI: {}", IniPath());
+		}
 		sim.gridSize = ReadI("Simulation", "GridSize", sim.gridSize);
 		sim.cellSize = ReadF("Simulation", "CellSize", sim.cellSize);
 		sim.damping = ReadF("Simulation", "Damping", sim.damping);

@@ -17,6 +17,9 @@ namespace wp::log
 		return std::filesystem::path("Data") / "F4SE" / "Plugins" / "WaterPhysics";
 	}
 
+	// Folder for the log: Documents/My Games/Fallout4/F4SE (next to F4SE's own logs).
+	std::filesystem::path LogDir();
+
 	class Logger
 	{
 	public:
@@ -29,8 +32,9 @@ namespace wp::log
 		void Open()
 		{
 			std::lock_guard l(_m);
-			std::filesystem::create_directories(BaseDir());
-			_f.open(BaseDir() / "WaterPhysics.log", std::ios::out | std::ios::trunc);
+			std::error_code ec;
+			std::filesystem::create_directories(LogDir(), ec);
+			_f.open(LogDir() / "WaterPhysics_details.log", std::ios::out | std::ios::trunc);
 		}
 
 		void Write(const char* a_level, const std::string& a_msg)

@@ -32,6 +32,7 @@ namespace wp::render
 	void AfterWaterDraw(ID3D11DeviceContext* a_ctx, Restore& a_r);
 
 	void ReloadShaders();
+	void ReplacementCounts(int& a_vs, int& a_ps);  // compiled & ready
 
 	// Thread-safe copy of the latest sim state, for gameplay (buoyancy) queries.
 	std::shared_ptr<const WaterSim> Snapshot();

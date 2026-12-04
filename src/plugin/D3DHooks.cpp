@@ -132,6 +132,11 @@ namespace wp::d3d
 
 		std::atomic<bool> g_injectOn{ true };
 
+		// diagnostics (heartbeat every 5 s in the log)
+		std::atomic<std::uint64_t> g_frames{ 0 }, g_waterDraws{ 0 }, g_injectedDraws{ 0 }, g_draws{ 0 };
+		std::atomic<std::uint64_t> g_shadersCreated{ 0 };
+		std::chrono::steady_clock::time_point g_lastBeat{};
+
 		// ------------------------------------------------------------------
 		// helpers
 		// ------------------------------------------------------------------
@@ -503,11 +508,14 @@ namespace wp::d3d
 
 			const auto& cfg = Config::Get();
 			const bool  water = cfg.waterPS.contains(st.ps) || cfg.waterVS.contains(st.vs);
+			++g_draws;
+			if (water) ++g_waterDraws;
 
 			if (g_capture == Capture::Active) LogDraw(a_s.ctx, a_kind, std::string(a_argsFmt), st, water, a_s.skip);
 
 			if (!a_s.skip && water && g_injectOn && cfg.injectEnabled) {
 				a_s.injected = render::BindForWaterDraw(a_s.ctx, st.vs, st.ps, st.vsPtr, st.psPtr, a_s.restore);
+				if (a_s.injected) ++g_injectedDraws;
 			}
 		}
 
@@ -523,6 +531,7 @@ namespace wp::d3d
 		{
 			const auto h = Fnv1a(a_code, a_len);
 			a_obj->SetPrivateData(kHashGuid, sizeof(h), &h);
+			++g_shadersCreated;
 			std::lock_guard l(g_shaderMutex);
 			auto [it, added] = g_shaders.try_emplace(h);
 			if (added) {
@@ -613,6 +622,38 @@ namespace wp::d3d
 			EndDraw(s);
 		}
 
+		void Heartbeat()
+		{
+			const auto now = std::chrono::steady_clock::now();
+			if (now - g_lastBeat < std::chrono::seconds(5)) return;
+			const bool first = g_lastBeat.time_since_epoch().count() == 0;
+			g_lastBeat = now;
+
+			const auto& cfg = Config::Get();
+			std::size_t recorded = 0, waterVSKnown = 0, waterPSKnown = 0;
+			{
+				std::lock_guard l(g_shaderMutex);
+				recorded = g_shaders.size();
+				for (auto h : cfg.waterVS) waterVSKnown += g_shaders.contains(h);
+				for (auto h : cfg.waterPS) waterPSKnown += g_shaders.contains(h);
+			}
+			int readyVS = 0, readyPS = 0;
+			render::ReplacementCounts(readyVS, readyPS);
+			Vec3 p{};
+			const bool havePlayer = game::GetPlayerPosition(p);
+
+			log::info("status: frames={} draws={} | shaders seen={} (unique {}) | water shaders created by game: VS {}/{} PS {}/{} | "
+					  "water draws={} injected={} | replacements ready VS {} PS {} | inject={} | player {}",
+				g_frames.load(), g_draws.exchange(0), g_shadersCreated.load(), recorded, waterVSKnown, cfg.waterVS.size(),
+				waterPSKnown, cfg.waterPS.size(), g_waterDraws.exchange(0), g_injectedDraws.exchange(0), readyVS, readyPS,
+				g_injectOn.load(), havePlayer ? std::format("{:.0f} {:.0f} {:.0f}", p.x, p.y, p.z) : std::string("n/a"));
+
+			if (first && recorded == 0) {
+				log::warn("No shaders were seen being created. The plugin probably loaded after the game "
+						  "created its shaders, so water can't be identified. Please send this log.");
+			}
+		}
+
 		void OnFrame(IDXGISwapChain* a_sc)
 		{
 			if (!g_device) {
@@ -645,6 +686,8 @@ namespace wp::d3d
 				if (!g_hunt.selected && !g_hunt.lastFrame.empty()) g_hunt.selected = g_hunt.lastFrame.front();
 			}
 
+			++g_frames;
+			Heartbeat();
 			HandleHotkeys();
 			UpdateStatus();
 			if (g_immediate) render::Frame(g_immediate);
