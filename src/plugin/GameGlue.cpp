@@ -1,11 +1,13 @@
+// CommonLib must come before any Windows/D3D header.
+#include <RE/Fallout.h>
+#include <F4SE/F4SE.h>
+
 #include "GameGlue.h"
 
 #include "Config.h"
 #include "Log.h"
 #include "WaterRender.h"
 
-#include <RE/Fallout.h>
-#include <F4SE/F4SE.h>
 
 #include <Windows.h>
 

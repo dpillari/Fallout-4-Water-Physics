@@ -6,13 +6,15 @@
 //    F4SEPlugin_Version data struct. Most modern forks generate it for you
 //    (e.g. a F4SE_PLUGIN_VERSION / F4SE_EXPORT macro, or a CMake option).
 //    Copy the pattern from your fork's example plugin.
+// CommonLib must come before any Windows/D3D header.
+#include <RE/Fallout.h>
+#include <F4SE/F4SE.h>
+
 #include "Config.h"
 #include "D3DHooks.h"
 #include "GameGlue.h"
 #include "Log.h"
 
-#include <F4SE/F4SE.h>
-#include <RE/Fallout.h>
 
 #include <Windows.h>
 
