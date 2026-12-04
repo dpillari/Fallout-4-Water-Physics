@@ -22,9 +22,17 @@ jobs:
           $dir = "dist/Data/F4SE/Plugins/WaterPhysics/Shaders/replace"
           $failed = 0; $ok = 0
           foreach ($f in Get-ChildItem $dir -Filter *.hlsl) {
-            $profile = if ($f.Name.StartsWith("vs_")) { "vs_5_0" } else { "ps_5_0" }
-            $out = & $fxc.FullName /nologo /T $profile /E main /O3 /D WP_SRV_REG=t64 /D WP_CB_REG=b11 /Fo "$env:RUNNER_TEMP\check.cso" $f.FullName 2>&1
-            if ($LASTEXITCODE -ne 0) { $failed++; Write-Host "::error file=$($f.Name)::$out" } else { $ok++ }
+            if ($f.Name.StartsWith("tess_")) {
+              $jobs = @(@("vs_5_0","VSMain"), @("hs_5_0","HSMain"), @("ds_5_0","DSMain"))
+            } elseif ($f.Name.StartsWith("vs_")) {
+              $jobs = @(,@("vs_5_0","main"))
+            } else {
+              $jobs = @(,@("ps_5_0","main"))
+            }
+            foreach ($j in $jobs) {
+              $out = & $fxc.FullName /nologo /T $j[0] /E $j[1] /O3 /D WP_SRV_REG=t64 /D WP_SRV2_REG=t65 /D WP_CB_REG=b11 /Fo "$env:RUNNER_TEMP\check.cso" $f.FullName 2>&1
+              if ($LASTEXITCODE -ne 0) { $failed++; Write-Host "::error file=$($f.Name)::[$($j[1])] $out" } else { $ok++ }
+            }
           }
           Write-Host "$ok compiled, $failed failed"
           if ($failed -gt 0) { exit 1 }

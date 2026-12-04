@@ -84,6 +84,22 @@ namespace wp
 		rainDropsPerSecond = ReadF("Simulation", "RainDropsPerSecond", rainDropsPerSecond);
 		playerRadius = ReadF("Simulation", "PlayerRadius", playerRadius);
 
+		coarseEnabled = ReadB("CoarseWaves", "Enabled", coarseEnabled);
+		coarse.gridSize = ReadI("CoarseWaves", "GridSize", coarse.gridSize);
+		coarse.cellSize = ReadF("CoarseWaves", "CellSize", coarse.cellSize);
+		coarse.stiffness = ReadF("CoarseWaves", "Stiffness", coarse.stiffness);
+		coarse.damping = ReadF("CoarseWaves", "Damping", coarse.damping);
+		coarse.displacementScale = ReadF("CoarseWaves", "DisplacementScale", coarse.displacementScale);
+		coarse.maxHeight = ReadF("CoarseWaves", "MaxHeight", coarse.maxHeight);
+
+		tessEnabled = ReadB("Tessellation", "Enabled", tessEnabled);
+		tessSpacing = ReadF("Tessellation", "Spacing", tessSpacing);
+		tessNear = ReadF("Tessellation", "Near", tessNear);
+		tessFar = ReadF("Tessellation", "Far", tessFar);
+		tessMaxFactor = ReadF("Tessellation", "MaxFactor", tessMaxFactor);
+		tessTopology = ReadStr("Tessellation", "Topology", tessTopology.c_str());
+		if (tessTopology != "triangle_cw" && tessTopology != "triangle_ccw") tessTopology = "triangle_cw";
+
 		injectEnabled = ReadB("Rendering", "Inject", injectEnabled);
 		srvSlot = ReadI("Rendering", "HeightTextureSlot", srvSlot);
 		cbSlot = ReadI("Rendering", "ConstantBufferSlot", cbSlot);
@@ -106,6 +122,8 @@ namespace wp
 			log::warn("ConstantBufferSlot {} is above 13; clamping", cbSlot);
 			cbSlot = 13;
 		}
+		log::info("config: coarse waves {} ({}x{} cell {:.0f}), tessellation {} (spacing {:.0f}, {})", coarseEnabled ? "on" : "off",
+			coarse.gridSize, coarse.gridSize, coarse.cellSize, tessEnabled ? "on" : "off", tessSpacing, tessTopology);
 		log::info("config: grid {}x{} cell {:.1f}, water VS {} / PS {} hashes, inject={}",
 			sim.gridSize, sim.gridSize, sim.cellSize, waterVS.size(), waterPS.size(), injectEnabled);
 	}

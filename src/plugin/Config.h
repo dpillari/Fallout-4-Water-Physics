@@ -20,6 +20,28 @@ namespace wp
 		float       rainDropsPerSecond{ 20.0f };
 		float       playerRadius{ 30.0f };
 
+		// [CoarseWaves] wakes and waves that move the geometry
+		bool        coarseEnabled{ true };
+		SimSettings coarse = [] {
+			SimSettings c;
+			c.gridSize = 192;
+			c.cellSize = 48.0f;
+			c.stiffness = 0.016f;
+			c.damping = 0.991f;
+			c.displacementScale = 0.15f;
+			c.spongeWidth = 10;
+			c.maxHeight = 40.0f;
+			return c;
+		}();
+
+		// [Tessellation]
+		bool        tessEnabled{ true };
+		float       tessSpacing{ 48.0f };    // target units per segment near the camera
+		float       tessNear{ 2000.0f };     // full detail within this distance
+		float       tessFar{ 8000.0f };      // no subdivision beyond this distance
+		float       tessMaxFactor{ 64.0f };
+		std::string tessTopology{ "triangle_cw" };  // flip to triangle_ccw if tessellated water vanishes
+
 		// [Rendering]
 		bool  injectEnabled{ true };
 		int   srvSlot{ 64 };                 // texture slot (t#) the heightfield is bound to

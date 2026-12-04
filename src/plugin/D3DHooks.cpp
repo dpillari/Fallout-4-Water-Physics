@@ -719,8 +719,8 @@ namespace wp::d3d
 				for (auto h : cfg.waterVS) waterVSKnown += g_shaders.contains(h);
 				for (auto h : cfg.waterPS) waterPSKnown += g_shaders.contains(h);
 			}
-			int readyVS = 0, readyPS = 0;
-			render::ReplacementCounts(readyVS, readyPS);
+			int readyVS = 0, readyPS = 0, readyTess = 0;
+			render::ReplacementCounts(readyVS, readyPS, readyTess);
 			Vec3 p{};
 			const bool havePlayer = game::GetPlayerPosition(p);
 
@@ -729,9 +729,9 @@ namespace wp::d3d
 			log::info("water planes on screen (world z): [{}] | player water height used: {:.0f}", planes,
 				havePlayer ? game::GetWaterHeight(p, cfg.waterZ) : 0.0f);
 			log::info("status: frames={} draws={} shader-binds={} | shaders seen={} (unique {}) | water shaders created by game: VS {}/{} PS {}/{} | "
-					  "water binds={} water draws={} injected={} | replacements ready VS {} PS {} | inject={} | player {}",
+					  "water binds={} water draws={} injected={} tessellated={} | replacements ready VS {} PS {} tess {} | inject={} | player {}",
 				g_frames.load(), g_draws.exchange(0), g_shaderSets.exchange(0), g_shadersCreated.load(), recorded, waterVSKnown, cfg.waterVS.size(),
-				waterPSKnown, cfg.waterPS.size(), g_waterBinds.exchange(0), g_waterDraws.exchange(0), g_injectedDraws.exchange(0), readyVS, readyPS,
+				waterPSKnown, cfg.waterPS.size(), g_waterBinds.exchange(0), g_waterDraws.exchange(0), g_injectedDraws.exchange(0), render::TakeTessDrawCount(), readyVS, readyPS, readyTess,
 				g_injectOn.load(), havePlayer ? std::format("{:.0f} {:.0f} {:.0f}", p.x, p.y, p.z) : std::string("n/a"));
 
 			if (first && recorded == 0) {

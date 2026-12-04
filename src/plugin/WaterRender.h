@@ -15,14 +15,23 @@ namespace wp::render
 {
 	struct Restore
 	{
-		ID3D11ShaderResourceView* vsSRV{};
-		ID3D11ShaderResourceView* psSRV{};
+		ID3D11ShaderResourceView* vsSRV[2]{};  // our two slots (fine, coarse)
+		ID3D11ShaderResourceView* psSRV[2]{};
 		ID3D11Buffer*             vsCB{};
 		ID3D11Buffer*             psCB{};
 		ID3D11VertexShader*       origVS{};
 		ID3D11PixelShader*        origPS{};
 		bool                      swappedVS{ false };
 		bool                      swappedPS{ false };
+
+		// tessellated draws
+		bool                      tess{ false };
+		D3D11_PRIMITIVE_TOPOLOGY  topology{};
+		ID3D11HullShader*         hs{};
+		ID3D11DomainShader*       ds{};
+		ID3D11Buffer*             hsCB[14]{};
+		ID3D11Buffer*             dsCB[14]{};
+		ID3D11ShaderResourceView* dsSRV[2]{};
 	};
 
 	void Init(ID3D11Device* a_device, ID3D11DeviceContext* a_ctx);
@@ -33,7 +42,8 @@ namespace wp::render
 	void AfterWaterDraw(ID3D11DeviceContext* a_ctx, Restore& a_r);
 
 	void ReloadShaders();
-	void ReplacementCounts(int& a_vs, int& a_ps);  // compiled & ready
+	void ReplacementCounts(int& a_vs, int& a_ps, int& a_tess);  // compiled & ready
+	std::uint64_t TakeTessDrawCount();  // tessellated water draws since last call
 
 	// Water surface height detected from the water draws on screen, nearest to a_pos.
 	bool               WaterHeightNear(const Vec3& a_pos, float& a_out);

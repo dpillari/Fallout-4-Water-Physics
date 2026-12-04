@@ -31,8 +31,9 @@ namespace wp::render
 		{
 			float grid[4];    // originX, originY, cellSize, gridSize
 			float params[4];  // heightScale, normalStrength, time, enabled
-			float water[4];   // waterZ, 0, 0, 0
-			float pad[4];
+			float water[4];   // waterZ, coarseEnabled, 0, 0
+			float tess[4];    // spacing, near, far, maxFactor
+			float grid2[4];   // coarse layer: originX, originY, cellSize, gridSize
 		};
 
 		ID3D11Device*                    g_dev{};
@@ -40,7 +41,11 @@ namespace wp::render
 		ComPtr<ID3D11ShaderResourceView> g_srv;
 		ComPtr<ID3D11Buffer>             g_cb;
 
+		ComPtr<ID3D11Texture2D>          g_tex2;  // coarse layer
+		ComPtr<ID3D11ShaderResourceView> g_srv2;
+
 		std::unique_ptr<WaterSim>       g_sim;
+		std::unique_ptr<WaterSim>       g_sim2;  // coarse layer (geometry)
 		std::mutex                      g_snapMutex;
 		std::shared_ptr<const WaterSim> g_snapshot;
 
@@ -56,23 +61,36 @@ namespace wp::render
 		std::mutex                                                    g_replMutex;
 		std::atomic<unsigned>                                         g_replGeneration{ 0 };
 
+		struct TessSet
+		{
+			ComPtr<ID3D11VertexShader> vs;
+			ComPtr<ID3D11HullShader>   hs;
+			ComPtr<ID3D11DomainShader> ds;
+		};
+		std::unordered_map<std::uint64_t, TessSet> g_tess;  // by original water VS hash
+		std::atomic<std::uint64_t>                 g_tessDraws{ 0 };
+
 		std::filesystem::path ShaderDir() { return log::BaseDir() / "Shaders"; }
 
-		ComPtr<ID3DBlob> Compile(const std::filesystem::path& a_file, const char* a_target)
+		ComPtr<ID3DBlob> Compile(const std::filesystem::path& a_file, const char* a_target, const char* a_entry = "main")
 		{
 			const auto& cfg = Config::Get();
 			const auto  srv = std::format("t{}", cfg.srvSlot);
+			const auto  srv2 = std::format("t{}", cfg.srvSlot + 1);
 			const auto  cb = std::format("b{}", cfg.cbSlot);
+			const auto  topo = std::format("\"{}\"", cfg.tessTopology);
 			const D3D_SHADER_MACRO defines[] = {
 				{ "WP_SRV_REG", srv.c_str() },
+				{ "WP_SRV2_REG", srv2.c_str() },
 				{ "WP_CB_REG", cb.c_str() },
+				{ "WP_TESS_TOPOLOGY", topo.c_str() },
 				{ nullptr, nullptr }
 			};
 			ComPtr<ID3DBlob> code, err;
 			const HRESULT    hr = D3DCompileFromFile(a_file.wstring().c_str(), defines, D3D_COMPILE_STANDARD_FILE_INCLUDE,
-				   "main", a_target, D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &code, &err);
+				   a_entry, a_target, D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &code, &err);
 			if (FAILED(hr)) {
-				log::error("compile {} failed: {}", a_file.string(), err ? static_cast<const char*>(err->GetBufferPointer()) : "no message");
+				log::error("compile {} ({}) failed: {}", a_file.string(), a_entry, err ? static_cast<const char*>(err->GetBufferPointer()) : "no message");
 				return nullptr;
 			}
 			return code;
@@ -91,6 +109,17 @@ namespace wp::render
 			d.params[2] = static_cast<float>(g_time);
 			d.params[3] = 1.0f;
 			d.water[0] = cfg.waterZ;
+			d.water[1] = (cfg.coarseEnabled && g_sim2) ? 1.0f : 0.0f;
+			d.tess[0] = cfg.tessSpacing;
+			d.tess[1] = cfg.tessNear;
+			d.tess[2] = cfg.tessFar;
+			d.tess[3] = cfg.tessMaxFactor;
+			if (g_sim2) {
+				d.grid2[0] = g_sim2->OriginX();
+				d.grid2[1] = g_sim2->OriginY();
+				d.grid2[2] = g_sim2->Settings().cellSize;
+				d.grid2[3] = static_cast<float>(g_sim2->Settings().gridSize);
+			}
 			D3D11_MAPPED_SUBRESOURCE m{};
 			if (SUCCEEDED(a_ctx->Map(g_cb.Get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &m))) {
 				memcpy(m.pData, &d, sizeof(d));
@@ -98,34 +127,58 @@ namespace wp::render
 			}
 		}
 
-		void UploadHeights(ID3D11DeviceContext* a_ctx)
+		void UploadHeights(ID3D11DeviceContext* a_ctx, const WaterSim& a_sim, ID3D11Texture2D* a_tex)
 		{
-			const int                n = g_sim->Settings().gridSize;
+			if (!a_tex) return;
+			const int                n = a_sim.Settings().gridSize;
 			D3D11_MAPPED_SUBRESOURCE m{};
-			if (FAILED(a_ctx->Map(g_tex.Get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &m))) return;
-			const float* src = g_sim->HeightData();
+			if (FAILED(a_ctx->Map(a_tex, 0, D3D11_MAP_WRITE_DISCARD, 0, &m))) return;
+			const float* src = a_sim.HeightData();
 			for (int y = 0; y < n; ++y) {
 				memcpy(static_cast<std::uint8_t*>(m.pData) + static_cast<std::size_t>(y) * m.RowPitch, src + static_cast<std::size_t>(y) * n, n * sizeof(float));
 			}
-			a_ctx->Unmap(g_tex.Get(), 0);
+			a_ctx->Unmap(a_tex, 0);
+		}
+
+		bool CreateHeightTexture(int a_n, ComPtr<ID3D11Texture2D>& a_tex, ComPtr<ID3D11ShaderResourceView>& a_srv)
+		{
+			D3D11_TEXTURE2D_DESC td{};
+			td.Width = td.Height = a_n;
+			td.MipLevels = td.ArraySize = 1;
+			td.Format = DXGI_FORMAT_R32_FLOAT;
+			td.SampleDesc.Count = 1;
+			td.Usage = D3D11_USAGE_DYNAMIC;
+			td.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+			td.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
+			return SUCCEEDED(g_dev->CreateTexture2D(&td, nullptr, &a_tex)) && SUCCEEDED(g_dev->CreateShaderResourceView(a_tex.Get(), nullptr, &a_srv));
 		}
 
 		void SimStep()
 		{
 			const auto& cfg = Config::Get();
 
+			// Coarse layer: bodies at least one cell wide so they can't slip between cell
+			// centres; its DisplacementScale compensates for the extra volume.
+			auto coarseR = [&](float r) { return g_sim2 ? std::max(r, g_sim2->Settings().cellSize) : r; };
+
 			Vec3 p;
 			if (game::GetPlayerPosition(p)) {
 				g_sim->Recenter(p.x, p.y);
+				if (g_sim2) g_sim2->Recenter(p.x, p.y);
 				const float waterZ = game::GetWaterHeight(p, cfg.waterZ);
 				// Player as a sphere centred ~half a radius above the feet.
 				Vec3 c{ p.x, p.y, p.z + cfg.playerRadius * 0.5f };
-				g_sim->MoveSphere(g_havePlayer ? g_lastPlayer : c, c, cfg.playerRadius, waterZ);
+				const Vec3 from = g_havePlayer ? g_lastPlayer : c;
+				g_sim->MoveSphere(from, c, cfg.playerRadius, waterZ);
+				if (g_sim2) g_sim2->MoveSphere(from, c, coarseR(cfg.playerRadius), waterZ);
 				g_lastPlayer = c;
 				g_havePlayer = true;
 			}
 
-			for (const auto& m : game::DrainSphereMoves()) g_sim->MoveSphere(m.from, m.to, m.radius, m.waterZ);
+			for (const auto& m : game::DrainSphereMoves()) {
+				g_sim->MoveSphere(m.from, m.to, m.radius, m.waterZ);
+				if (g_sim2) g_sim2->MoveSphere(m.from, m.to, coarseR(m.radius), m.waterZ);
+			}
 			for (const auto& i : game::DrainImpulses()) g_sim->AddImpulse(i.x, i.y, i.radius, i.strength);
 
 			if (cfg.rainTest && cfg.rainDropsPerSecond > 0.0f) {
@@ -139,6 +192,7 @@ namespace wp::render
 			}
 
 			g_sim->Step();
+			if (g_sim2) g_sim2->Step();
 		}
 	}
 
@@ -246,16 +300,13 @@ namespace wp::render
 		g_sim = std::make_unique<WaterSim>(cfg.sim);
 		const int n = g_sim->Settings().gridSize;
 
-		D3D11_TEXTURE2D_DESC td{};
-		td.Width = td.Height = n;
-		td.MipLevels = td.ArraySize = 1;
-		td.Format = DXGI_FORMAT_R32_FLOAT;
-		td.SampleDesc.Count = 1;
-		td.Usage = D3D11_USAGE_DYNAMIC;
-		td.BindFlags = D3D11_BIND_SHADER_RESOURCE;
-		td.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
-		if (FAILED(g_dev->CreateTexture2D(&td, nullptr, &g_tex)) || FAILED(g_dev->CreateShaderResourceView(g_tex.Get(), nullptr, &g_srv))) {
-			log::error("failed to create height texture");
+		if (!CreateHeightTexture(n, g_tex, g_srv)) log::error("failed to create height texture");
+		if (cfg.coarseEnabled) {
+			g_sim2 = std::make_unique<WaterSim>(cfg.coarse);
+			if (!CreateHeightTexture(g_sim2->Settings().gridSize, g_tex2, g_srv2)) {
+				log::error("failed to create coarse height texture; coarse waves off");
+				g_sim2.reset();
+			}
 		}
 
 		D3D11_BUFFER_DESC bd{};
@@ -268,7 +319,8 @@ namespace wp::render
 		CreatePlaneStaging();
 		g_last = std::chrono::steady_clock::now();
 		ReloadShaders();
-		log::info("render init: {}x{} height texture at t{}, cbuffer at b{}", n, n, cfg.srvSlot, cfg.cbSlot);
+		log::info("render init: fine {}x{} at t{}, coarse {} at t{}, cbuffer at b{}", n, n, cfg.srvSlot,
+			g_sim2 ? std::format("{0}x{0}", g_sim2->Settings().gridSize) : std::string("off"), cfg.srvSlot + 1, cfg.cbSlot);
 	}
 
 	void Frame(ID3D11DeviceContext* a_ctx)
@@ -296,7 +348,8 @@ namespace wp::render
 				std::lock_guard l(g_snapMutex);
 				g_snapshot = std::move(snap);
 			}
-			UploadHeights(a_ctx);
+			UploadHeights(a_ctx, *g_sim, g_tex.Get());
+			if (g_sim2) UploadHeights(a_ctx, *g_sim2, g_tex2.Get());
 			UploadCB(a_ctx);
 		}
 	}
@@ -311,20 +364,50 @@ namespace wp::render
 		const UINT  b = static_cast<UINT>(cfg.cbSlot);
 
 		// Save whatever the game had in our slots so later draws are untouched.
-		a_ctx->VSGetShaderResources(t, 1, &a_r.vsSRV);
-		a_ctx->PSGetShaderResources(t, 1, &a_r.psSRV);
+		a_ctx->VSGetShaderResources(t, 2, a_r.vsSRV);
+		a_ctx->PSGetShaderResources(t, 2, a_r.psSRV);
 		a_ctx->VSGetConstantBuffers(b, 1, &a_r.vsCB);
 		a_ctx->PSGetConstantBuffers(b, 1, &a_r.psCB);
 
-		ID3D11ShaderResourceView* srv = g_srv.Get();
+		ID3D11ShaderResourceView* srvs[2] = { g_srv.Get(), g_srv2.Get() };
 		ID3D11Buffer*             cb = g_cb.Get();
-		a_ctx->VSSetShaderResources(t, 1, &srv);
-		a_ctx->PSSetShaderResources(t, 1, &srv);
+		a_ctx->VSSetShaderResources(t, 2, srvs);
+		a_ctx->PSSetShaderResources(t, 2, srvs);
 		a_ctx->VSSetConstantBuffers(b, 1, &cb);
 		a_ctx->PSSetConstantBuffers(b, 1, &cb);
 
 		std::lock_guard l(g_replMutex);
-		if (auto it = g_replVS.find(a_vs); it != g_replVS.end()) {
+
+		// Tessellated path: patch list + our VS/HS/DS (DS runs the original VS code).
+		D3D11_PRIMITIVE_TOPOLOGY topo{};
+		a_ctx->IAGetPrimitiveTopology(&topo);
+		auto tessIt = g_tess.find(a_vs);
+		if (cfg.tessEnabled && tessIt != g_tess.end() && topo == D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST) {
+			a_r.tess = true;
+			a_r.topology = topo;
+			a_ctx->HSGetShader(&a_r.hs, nullptr, nullptr);
+			a_ctx->DSGetShader(&a_r.ds, nullptr, nullptr);
+			a_ctx->HSGetConstantBuffers(0, 14, a_r.hsCB);
+			a_ctx->DSGetConstantBuffers(0, 14, a_r.dsCB);
+			a_ctx->DSGetShaderResources(t, 2, a_r.dsSRV);
+
+			// HS/DS see the same constant buffers the game gave the VS (+ ours).
+			ID3D11Buffer* vsCBs[14]{};
+			a_ctx->VSGetConstantBuffers(0, 14, vsCBs);
+			a_ctx->HSSetConstantBuffers(0, 14, vsCBs);
+			a_ctx->DSSetConstantBuffers(0, 14, vsCBs);
+			for (auto* c : vsCBs)
+				if (c) c->Release();
+			a_ctx->DSSetShaderResources(t, 2, srvs);
+
+			a_r.origVS = a_vsPtr;
+			a_r.swappedVS = true;
+			d3d::SetVSRaw(a_ctx, tessIt->second.vs.Get());
+			a_ctx->HSSetShader(tessIt->second.hs.Get(), nullptr, 0);
+			a_ctx->DSSetShader(tessIt->second.ds.Get(), nullptr, 0);
+			a_ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_3_CONTROL_POINT_PATCHLIST);
+			++g_tessDraws;
+		} else if (auto it = g_replVS.find(a_vs); it != g_replVS.end()) {
 			a_r.origVS = a_vsPtr;
 			a_r.swappedVS = true;
 			d3d::SetVSRaw(a_ctx, it->second.Get());
@@ -342,17 +425,35 @@ namespace wp::render
 		const auto& cfg = Config::Get();
 		const UINT  t = static_cast<UINT>(cfg.srvSlot);
 		const UINT  b = static_cast<UINT>(cfg.cbSlot);
-		a_ctx->VSSetShaderResources(t, 1, &a_r.vsSRV);
-		a_ctx->PSSetShaderResources(t, 1, &a_r.psSRV);
+		auto        release = [](IUnknown* p) { if (p) p->Release(); };
+
+		a_ctx->VSSetShaderResources(t, 2, a_r.vsSRV);
+		a_ctx->PSSetShaderResources(t, 2, a_r.psSRV);
 		a_ctx->VSSetConstantBuffers(b, 1, &a_r.vsCB);
 		a_ctx->PSSetConstantBuffers(b, 1, &a_r.psCB);
-		for (IUnknown* p : { static_cast<IUnknown*>(a_r.vsSRV), static_cast<IUnknown*>(a_r.psSRV),
-				 static_cast<IUnknown*>(a_r.vsCB), static_cast<IUnknown*>(a_r.psCB) }) {
-			if (p) p->Release();
+		for (auto* p : a_r.vsSRV) release(p);
+		for (auto* p : a_r.psSRV) release(p);
+		release(a_r.vsCB);
+		release(a_r.psCB);
+
+		if (a_r.tess) {
+			a_ctx->IASetPrimitiveTopology(a_r.topology);
+			a_ctx->HSSetShader(a_r.hs, nullptr, 0);
+			a_ctx->DSSetShader(a_r.ds, nullptr, 0);
+			a_ctx->HSSetConstantBuffers(0, 14, a_r.hsCB);
+			a_ctx->DSSetConstantBuffers(0, 14, a_r.dsCB);
+			a_ctx->DSSetShaderResources(t, 2, a_r.dsSRV);
+			release(a_r.hs);
+			release(a_r.ds);
+			for (auto* p : a_r.hsCB) release(p);
+			for (auto* p : a_r.dsCB) release(p);
+			for (auto* p : a_r.dsSRV) release(p);
 		}
 		if (a_r.swappedVS) d3d::SetVSRaw(a_ctx, a_r.origVS);
 		if (a_r.swappedPS) d3d::SetPSRaw(a_ctx, a_r.origPS);
 	}
+
+	std::uint64_t TakeTessDrawCount() { return g_tessDraws.exchange(0); }
 
 	void ReloadShaders()
 	{
@@ -364,6 +465,7 @@ namespace wp::render
 			std::lock_guard l(g_replMutex);
 			g_replVS.clear();
 			g_replPS.clear();
+			g_tess.clear();
 		}
 		const auto vsList = Config::Get().waterVS;
 		const auto psList = Config::Get().waterPS;
@@ -397,13 +499,41 @@ namespace wp::render
 			};
 			for (auto h : vsList) work(h, true);
 			for (auto h : psList) work(h, false);
-			log::info("replacement shaders ready: {} compiled, {} failed (failed ones stay vanilla; see errors above)", ok, failed);
+
+			// Tessellation sets: Shaders/replace/tess_<VSHASH>.hlsl with VSMain/HSMain/DSMain.
+			int tessOk = 0;
+			for (auto h : vsList) {
+				if (g_replGeneration != gen) break;
+				const auto f = dir / std::format("tess_{}.hlsl", HashStr(h));
+				if (!std::filesystem::exists(f)) continue;
+				auto vsc = Compile(f, "vs_5_0", "VSMain");
+				auto hsc = vsc ? Compile(f, "hs_5_0", "HSMain") : nullptr;
+				auto dsc = hsc ? Compile(f, "ds_5_0", "DSMain") : nullptr;
+				if (!dsc) {
+					++failed;
+					continue;
+				}
+				TessSet set;
+				if (FAILED(g_dev->CreateVertexShader(vsc->GetBufferPointer(), vsc->GetBufferSize(), nullptr, &set.vs)) ||
+					FAILED(g_dev->CreateHullShader(hsc->GetBufferPointer(), hsc->GetBufferSize(), nullptr, &set.hs)) ||
+					FAILED(g_dev->CreateDomainShader(dsc->GetBufferPointer(), dsc->GetBufferSize(), nullptr, &set.ds))) {
+					++failed;
+					continue;
+				}
+				std::lock_guard l(g_replMutex);
+				if (g_replGeneration != gen) break;
+				g_tess[h] = std::move(set);
+				++tessOk;
+			}
+			log::info("replacement shaders ready: {} compiled, {} tessellation sets, {} failed (failed ones stay vanilla; see errors above)",
+				ok, tessOk, failed);
 		}).detach();
 	}
 
-	void ReplacementCounts(int& a_vs, int& a_ps)
+	void ReplacementCounts(int& a_vs, int& a_ps, int& a_tess)
 	{
 		std::lock_guard l(g_replMutex);
+		a_tess = static_cast<int>(g_tess.size());
 		a_vs = static_cast<int>(g_replVS.size());
 		a_ps = static_cast<int>(g_replPS.size());
 	}
