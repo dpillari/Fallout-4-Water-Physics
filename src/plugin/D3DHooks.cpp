@@ -134,7 +134,7 @@ namespace wp::d3d
 
 		// diagnostics (heartbeat every 5 s in the log)
 		std::atomic<std::uint64_t> g_frames{ 0 }, g_waterDraws{ 0 }, g_injectedDraws{ 0 }, g_draws{ 0 };
-		std::atomic<std::uint64_t> g_shadersCreated{ 0 };
+		std::atomic<std::uint64_t> g_shadersCreated{ 0 }, g_shaderSets{ 0 };
 		std::chrono::steady_clock::time_point g_lastBeat{};
 
 		// ------------------------------------------------------------------
@@ -585,6 +585,7 @@ namespace wp::d3d
 		void STDMETHODCALLTYPE hk_PSSetShader(ID3D11DeviceContext* a_ctx, ID3D11PixelShader* a_ps, ID3D11ClassInstance* const* a_ci, UINT a_n)
 		{
 			auto& st = State(a_ctx);
+			++g_shaderSets;
 			st.psPtr = a_ps;
 			st.ps = GetTag(a_ps);
 			o_PSSetShader(a_ctx, a_ps, a_ci, a_n);
@@ -622,6 +623,21 @@ namespace wp::d3d
 			EndDraw(s);
 		}
 
+		void InstallContextHooks(ID3D11DeviceContext* a_ctx)
+		{
+			static bool done = false;
+			if (done || !a_ctx) return;
+			done = true;
+			HookVtbl(a_ctx, kCtx_VSSetShader, &hk_VSSetShader, o_VSSetShader);
+			HookVtbl(a_ctx, kCtx_PSSetShader, &hk_PSSetShader, o_PSSetShader);
+			HookVtbl(a_ctx, kCtx_DrawIndexed, &hk_DrawIndexed, o_DrawIndexed);
+			HookVtbl(a_ctx, kCtx_Draw, &hk_Draw, o_Draw);
+			HookVtbl(a_ctx, kCtx_DrawIndexedInstanced, &hk_DrawIndexedInstanced, o_DrawIndexedInstanced);
+			HookVtbl(a_ctx, kCtx_DrawInstanced, &hk_DrawInstanced, o_DrawInstanced);
+			log::info("context hooks installed on the game's immediate context (vtable {:p})",
+				static_cast<void*>(*reinterpret_cast<void***>(a_ctx)));
+		}
+
 		void Heartbeat()
 		{
 			const auto now = std::chrono::steady_clock::now();
@@ -642,9 +658,9 @@ namespace wp::d3d
 			Vec3 p{};
 			const bool havePlayer = game::GetPlayerPosition(p);
 
-			log::info("status: frames={} draws={} | shaders seen={} (unique {}) | water shaders created by game: VS {}/{} PS {}/{} | "
+			log::info("status: frames={} draws={} shader-binds={} | shaders seen={} (unique {}) | water shaders created by game: VS {}/{} PS {}/{} | "
 					  "water draws={} injected={} | replacements ready VS {} PS {} | inject={} | player {}",
-				g_frames.load(), g_draws.exchange(0), g_shadersCreated.load(), recorded, waterVSKnown, cfg.waterVS.size(),
+				g_frames.load(), g_draws.exchange(0), g_shaderSets.exchange(0), g_shadersCreated.load(), recorded, waterVSKnown, cfg.waterVS.size(),
 				waterPSKnown, cfg.waterPS.size(), g_waterDraws.exchange(0), g_injectedDraws.exchange(0), readyVS, readyPS,
 				g_injectOn.load(), havePlayer ? std::format("{:.0f} {:.0f} {:.0f}", p.x, p.y, p.z) : std::string("n/a"));
 
@@ -659,6 +675,7 @@ namespace wp::d3d
 			if (!g_device) {
 				if (SUCCEEDED(a_sc->GetDevice(IID_PPV_ARGS(&g_device)))) {
 					g_device->GetImmediateContext(&g_immediate);
+					InstallContextHooks(g_immediate);
 					DXGI_SWAP_CHAIN_DESC d{};
 					a_sc->GetDesc(&d);
 					g_hwnd = d.OutputWindow;
@@ -743,12 +760,10 @@ namespace wp::d3d
 		HookVtbl(dev.Get(), kDev_CreateVertexShader, &hk_CreateVS, o_CreateVS);
 		HookVtbl(dev.Get(), kDev_CreatePixelShader, &hk_CreatePS, o_CreatePS);
 		HookVtbl(dev.Get(), kDev_CreateInputLayout, &hk_CreateInputLayout, o_CreateInputLayout);
-		HookVtbl(ctx.Get(), kCtx_VSSetShader, &hk_VSSetShader, o_VSSetShader);
-		HookVtbl(ctx.Get(), kCtx_PSSetShader, &hk_PSSetShader, o_PSSetShader);
-		HookVtbl(ctx.Get(), kCtx_DrawIndexed, &hk_DrawIndexed, o_DrawIndexed);
-		HookVtbl(ctx.Get(), kCtx_Draw, &hk_Draw, o_Draw);
-		HookVtbl(ctx.Get(), kCtx_DrawIndexedInstanced, &hk_DrawIndexedInstanced, o_DrawIndexedInstanced);
-		HookVtbl(ctx.Get(), kCtx_DrawInstanced, &hk_DrawInstanced, o_DrawInstanced);
+		// Context hooks are NOT installed on the dummy: d3d11 picks a different context
+		// implementation depending on how a device is created, so the game's immediate
+		// context can have a different vtable. They're installed on the game's real
+		// context at the first Present (InstallContextHooks).
 		HookVtbl(sc.Get(), kSC_Present, &hk_Present, o_Present);
 		ComPtr<IDXGISwapChain1> sc1;
 		if (SUCCEEDED(sc.As(&sc1))) HookVtbl(sc1.Get(), kSC1_Present1, &hk_Present1, o_Present1);
