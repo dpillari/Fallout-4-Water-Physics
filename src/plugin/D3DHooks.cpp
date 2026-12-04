@@ -724,6 +724,10 @@ namespace wp::d3d
 			Vec3 p{};
 			const bool havePlayer = game::GetPlayerPosition(p);
 
+			std::string planes;
+			for (float h : render::DetectedWaterHeights()) planes += std::format("{}{:.0f}", planes.empty() ? "" : ",", h);
+			log::info("water planes on screen (world z): [{}] | player water height used: {:.0f}", planes,
+				havePlayer ? game::GetWaterHeight(p, cfg.waterZ) : 0.0f);
 			log::info("status: frames={} draws={} shader-binds={} | shaders seen={} (unique {}) | water shaders created by game: VS {}/{} PS {}/{} | "
 					  "water binds={} water draws={} injected={} | replacements ready VS {} PS {} | inject={} | player {}",
 				g_frames.load(), g_draws.exchange(0), g_shaderSets.exchange(0), g_shadersCreated.load(), recorded, waterVSKnown, cfg.waterVS.size(),

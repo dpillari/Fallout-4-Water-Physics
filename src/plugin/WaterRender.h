@@ -9,6 +9,7 @@
 #include <cstdint>
 #include <cstddef>
 #include <memory>
+#include <vector>
 
 namespace wp::render
 {
@@ -33,6 +34,10 @@ namespace wp::render
 
 	void ReloadShaders();
 	void ReplacementCounts(int& a_vs, int& a_ps);  // compiled & ready
+
+	// Water surface height detected from the water draws on screen, nearest to a_pos.
+	bool               WaterHeightNear(const Vec3& a_pos, float& a_out);
+	std::vector<float> DetectedWaterHeights();
 
 	// Thread-safe copy of the latest sim state, for gameplay (buoyancy) queries.
 	std::shared_ptr<const WaterSim> Snapshot();

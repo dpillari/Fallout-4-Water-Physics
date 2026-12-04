@@ -10,6 +10,7 @@
 #include <wrl/client.h>
 
 #include <atomic>
+#include <cmath>
 #include <chrono>
 #include <cstring>
 #include <thread>
@@ -17,6 +18,7 @@
 #include <mutex>
 #include <random>
 #include <unordered_map>
+#include <vector>
 
 using Microsoft::WRL::ComPtr;
 
@@ -140,6 +142,103 @@ namespace wp::render
 		}
 	}
 
+	namespace
+	{
+		// ---- Water plane height detection --------------------------------------
+		// Each water draw's VS gets the world matrix in cb2 (row 2 = Z) and the
+		// camera position (PosAdjust) in cb12[35]. Water mesh vertices sit at object
+		// z = 0, so the plane's world height = cb2[2].w + cb12[35].z. We copy those two
+		// float4 rows to a staging buffer and read them a couple of frames later.
+		constexpr int kPlaneSlots = 8;   // water draws sampled per frame
+		constexpr int kRing = 3;         // frames in flight
+		ComPtr<ID3D11Buffer> g_planeStaging[kRing];
+		int                  g_planeCount[kRing]{};
+		std::uint64_t        g_planeFrame = 0;
+		int                  g_planeWritten = 0;
+		std::mutex           g_planeMutex;
+		std::vector<float>   g_planeHeights;   // latest detected water heights (world z)
+
+		void CreatePlaneStaging()
+		{
+			D3D11_BUFFER_DESC bd{};
+			bd.ByteWidth = kPlaneSlots * 32;
+			bd.Usage = D3D11_USAGE_STAGING;
+			bd.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+			for (auto& b : g_planeStaging) g_dev->CreateBuffer(&bd, nullptr, &b);
+		}
+
+		void SamplePlane(ID3D11DeviceContext* a_ctx)
+		{
+			const int slot = static_cast<int>(g_planeFrame % kRing);
+			if (!g_planeStaging[slot] || g_planeWritten >= kPlaneSlots) return;
+			ID3D11Buffer* cb2 = nullptr;
+			ID3D11Buffer* cb12 = nullptr;
+			a_ctx->VSGetConstantBuffers(2, 1, &cb2);
+			a_ctx->VSGetConstantBuffers(12, 1, &cb12);
+			if (cb2 && cb12) {
+				const D3D11_BOX row2{ 32, 0, 0, 48, 1, 1 };     // cb2[2]
+				const D3D11_BOX row35{ 560, 0, 0, 576, 1, 1 };  // cb12[35] = PosAdjust
+				const UINT      base = g_planeWritten * 32;
+				a_ctx->CopySubresourceRegion(g_planeStaging[slot].Get(), 0, base, 0, 0, cb2, 0, &row2);
+				a_ctx->CopySubresourceRegion(g_planeStaging[slot].Get(), 0, base + 16, 0, 0, cb12, 0, &row35);
+				g_planeCount[slot] = ++g_planeWritten;
+			}
+			if (cb2) cb2->Release();
+			if (cb12) cb12->Release();
+		}
+
+		// Called once per frame (before this frame's samples): read the slot written
+		// two frames ago without stalling, then start a new slot.
+		void ResolvePlanes(ID3D11DeviceContext* a_ctx)
+		{
+			++g_planeFrame;
+			const int next = static_cast<int>(g_planeFrame % kRing);
+			const int ready = static_cast<int>((g_planeFrame + 1) % kRing);  // oldest
+			g_planeWritten = 0;
+			g_planeCount[next] = 0;
+			if (!g_planeStaging[ready] || g_planeCount[ready] == 0) return;
+			D3D11_MAPPED_SUBRESOURCE m{};
+			if (FAILED(a_ctx->Map(g_planeStaging[ready].Get(), 0, D3D11_MAP_READ, D3D11_MAP_FLAG_DO_NOT_WAIT, &m))) return;
+			std::vector<float> heights;
+			const auto*        f = static_cast<const float*>(m.pData);
+			for (int i = 0; i < g_planeCount[ready]; ++i) {
+				const float h = f[i * 8 + 3] + f[i * 8 + 4 + 2];  // cb2[2].w + PosAdjust.z
+				if (std::isfinite(h) && std::fabs(h) < 1.0e6f) heights.push_back(h);
+			}
+			a_ctx->Unmap(g_planeStaging[ready].Get(), 0);
+			g_planeCount[ready] = 0;
+			if (!heights.empty()) {
+				std::lock_guard l(g_planeMutex);
+				g_planeHeights = std::move(heights);
+			}
+		}
+	}
+
+	bool WaterHeightNear(const Vec3& a_pos, float& a_out)
+	{
+		std::lock_guard l(g_planeMutex);
+		bool  found = false;
+		float best = 0.0f;
+		for (float h : g_planeHeights) {
+			// The player's feet are below the surface when wading/swimming (up to ~2 m),
+			// and slightly above when standing at the edge.
+			const float d = h - a_pos.z;
+			if (d < -60.0f || d > 300.0f) continue;
+			if (!found || std::fabs(d) < std::fabs(best - a_pos.z)) {
+				best = h;
+				found = true;
+			}
+		}
+		if (found) a_out = best;
+		return found;
+	}
+
+	std::vector<float> DetectedWaterHeights()
+	{
+		std::lock_guard l(g_planeMutex);
+		return g_planeHeights;
+	}
+
 	void Init(ID3D11Device* a_device, ID3D11DeviceContext*)
 	{
 		g_dev = a_device;
@@ -166,6 +265,7 @@ namespace wp::render
 		bd.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
 		if (FAILED(g_dev->CreateBuffer(&bd, nullptr, &g_cb))) log::error("failed to create constant buffer");
 
+		CreatePlaneStaging();
 		g_last = std::chrono::steady_clock::now();
 		ReloadShaders();
 		log::info("render init: {}x{} height texture at t{}, cbuffer at b{}", n, n, cfg.srvSlot, cfg.cbSlot);
@@ -174,6 +274,7 @@ namespace wp::render
 	void Frame(ID3D11DeviceContext* a_ctx)
 	{
 		if (!g_sim || !g_tex) return;
+		ResolvePlanes(a_ctx);
 		const auto now = std::chrono::steady_clock::now();
 		double     dt = std::chrono::duration<double>(now - g_last).count();
 		g_last = now;
@@ -204,6 +305,7 @@ namespace wp::render
 		ID3D11VertexShader* a_vsPtr, ID3D11PixelShader* a_psPtr, Restore& a_r)
 	{
 		if (!g_srv || !g_cb) return false;
+		SamplePlane(a_ctx);
 		const auto& cfg = Config::Get();
 		const UINT  t = static_cast<UINT>(cfg.srvSlot);
 		const UINT  b = static_cast<UINT>(cfg.cbSlot);

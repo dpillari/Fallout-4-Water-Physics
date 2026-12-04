@@ -86,11 +86,12 @@ namespace wp::game
 		return true;
 	}
 
-	float GetWaterHeight(const Vec3&, float a_fallback)
+	float GetWaterHeight(const Vec3& a_pos, float a_fallback)
 	{
-		// RE-TODO: query the cell / water system for the real water height at this point.
-		// Placeable water (activators) can differ from the cell's water height.
-		return a_fallback;
+		// Detected from the water draws on screen (no engine addresses needed).
+		// Falls back to WaterZ from the INI / Ctrl+F10 when no water plane is near.
+		float h;
+		return render::WaterHeightNear(a_pos, h) ? h : a_fallback;
 	}
 
 	bool IsPaused()
