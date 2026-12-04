@@ -1,0 +1,50 @@
+Vertex shader 12C97931D3010198  instructions=36
+
+INPUTS
+  v0 POSITION0 mask=F type=3
+  v1 TEXCOORD0 mask=3 type=3
+
+OUTPUTS
+  o0 SV_POSITION0 mask=F
+  o1 TEXCOORD0 mask=F
+  o2 POSITION0 mask=F
+  o3 TEXCOORD4 mask=F
+  o4 TEXCOORD1 mask=F
+  o5 TEXCOORD2 mask=F
+  o6 TEXCOORD5 mask=7
+
+CONSTANT BUFFERS
+  PerFrame size=752
+    +   0 WorldToView (64 bytes)
+    +  64 ViewToClip (64 bytes)
+    + 128 WorldToClip (64 bytes)
+    + 192 ViewToWorld (64 bytes)
+    + 256 ClipToWorld (64 bytes)
+    + 320 ClipToView (64 bytes)
+    + 384 FirstPersonClipToView (64 bytes)
+    + 448 HairSpecularScaleAndPower (16 bytes)
+    + 464 HairSpecularShift (16 bytes)
+    + 480 WorldWetnessAndRainTransition (16 bytes)
+    + 496 PreviousWorldToClip (64 bytes)
+    + 560 PosAdjust (16 bytes)
+    + 576 PreviousPosAdjust (16 bytes)
+    + 592 UnjitteredWorldToClip (64 bytes)
+    + 656 FogDistanceAndLowHeightRamps (16 bytes)
+    + 672 FogColor0 (16 bytes)
+    + 688 FogColor1 (16 bytes)
+    + 704 FogColor2 (16 bytes)
+    + 720 FogColor3 (16 bytes)
+    + 736 FogHeightRamps (16 bytes)
+  PerMaterial size=48
+    +   0 NormalsScroll0_row0 (16 bytes)
+    +  16 NormalsScroll1 (16 bytes)
+    +  32 NormalsScale (12 bytes)
+  PerGeometry size=128
+    +   0 World (48 bytes)
+    +  48 WorldViewProj (64 bytes)
+    + 112 ObjectUV (4 bytes)
+
+BOUND RESOURCES
+  b1 x1 PerMaterial
+  b2 x1 PerGeometry
+  b12 x1 PerFrame

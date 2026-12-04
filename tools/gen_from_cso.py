@@ -1,0 +1,63 @@
+"""Generate WaterPhysics replacement shaders from captured .cso files.
+
+Use this for water shaders that aren't vanilla, e.g. Community Shaders' recompiled
+water. Get the .cso files from an in-game F10 capture (Data/F4SE/Plugins/
+WaterPhysics/shaders, or MO2's overwrite folder), then:
+
+  python gen_from_cso.py OUT_DIR path/to/vs_XXXX.cso path/to/ps_YYYY.cso ...
+
+Writes OUT_DIR/vs_XXXX.hlsl / ps_YYYY.hlsl and prints the hashes to add to
+WaterVertexShaders= / WaterPixelShaders= in WaterPhysics.ini.
+"""
+import os
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import decompile as dc  # noqa: E402
+
+VS_CODE = [
+    'float3 wpRel = float3(dot(cb2[0], r{r}), dot(cb2[1], r{r}), dot(cb2[2], r{r}));  // camera-relative world',
+    'float wpH = WP_Height(wpRel.xy + cb12[35].xy);  // cb12[35] = PosAdjust (camera world position)',
+    'r{r}.z += wpH / (abs(cb2[2].z) > 1e-4 ? cb2[2].z : 1.0);  // world-space lift -> object space',
+]
+PS_CODE = [
+    'float2 wpWorldXY = v{v}.xy + cb12[35].xy;  // camera-relative position + PosAdjust',
+    '{n} = WP_PerturbNormal({n}, wpWorldXY);',
+]
+
+
+def generate(path, out_dir):
+    name = os.path.splitext(os.path.basename(path))[0]
+    D = dc.Decompiler(open(path, 'rb').read())
+    D.collect()
+    if D.kind == 'vs':
+        f = dc.find_vs_position(D.ins)
+        if not f or D.cbs.get(2, 0) < 3 or 12 not in D.cbs:
+            return name, None
+        idx, reg = f
+        code = [c.format(r=reg) for c in VS_CODE]
+    else:
+        pos = [e for e in D.isig if e['name'] == 'TEXCOORD' and e['idx'] == 0]
+        f = dc.find_ps_normal(D.ins, view_input=pos[0]['reg']) if pos else None
+        if not f:
+            return name, None
+        idx, nreg = f
+        code = [c.format(v=pos[0]['reg'], n=nreg) for c in PS_CODE]
+    hlsl = D.build(inject_after=idx, inject_code=code)
+    hlsl = hlsl.replace('from Fallout 4 vanilla water', 'from captured water')
+    open(os.path.join(out_dir, name + '.hlsl'), 'w').write(hlsl)
+    return name, idx
+
+
+if __name__ == '__main__':
+    out = sys.argv[1]
+    os.makedirs(out, exist_ok=True)
+    vs, ps = [], []
+    for p in sys.argv[2:]:
+        name, hook = generate(p, out)
+        kind, h = name.split('_', 1)
+        print('%-24s %s' % (name, 'hooked at #%d' % hook if hook is not None else 'NO HOOK FOUND (skipped)'))
+        if hook is not None:
+            (vs if kind == 'vs' else ps).append(h.upper())
+    print('WaterVertexShaders += ' + ','.join(vs))
+    print('WaterPixelShaders  += ' + ','.join(ps))
