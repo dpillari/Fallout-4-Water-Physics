@@ -20,6 +20,9 @@ namespace wp::log
 	// Folder for the log: Documents/My Games/Fallout4/F4SE (next to F4SE's own logs).
 	std::filesystem::path LogDir();
 
+	// Also write into CommonLib's own log (My Games/Fallout4/F4SE/WaterPhysics.log).
+	void Forward(const char* a_level, const std::string& a_msg);
+
 	class Logger
 	{
 	public:
@@ -39,6 +42,7 @@ namespace wp::log
 
 		void Write(const char* a_level, const std::string& a_msg)
 		{
+			Forward(a_level, a_msg);
 			std::lock_guard l(_m);
 			if (!_f.is_open()) return;
 			const auto now = std::chrono::system_clock::now();
