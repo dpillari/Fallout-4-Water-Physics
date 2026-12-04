@@ -89,6 +89,9 @@ namespace wp::d3d
 		// state
 		// ------------------------------------------------------------------
 		ID3D11Device*        g_device{};
+		std::atomic<ID3D11Device*> g_waterDevice{ nullptr };  // device that created the water shaders
+		std::atomic<ID3D11Device*> g_anyDevice{ nullptr };    // first device seen creating shaders
+		std::atomic<std::uint64_t> g_lastSimFrame{ ~0ull };
 		ID3D11DeviceContext* g_immediate{};
 		HWND                 g_hwnd{};
 
@@ -513,6 +516,17 @@ namespace wp::d3d
 
 			if (g_capture == Capture::Active) LogDraw(a_s.ctx, a_kind, std::string(a_argsFmt), st, water, a_s.skip);
 
+			if (water) {
+				static bool loggedFirstWater = false;
+				if (!loggedFirstWater) {
+					loggedFirstWater = true;
+					log::info("first water draw seen (VS {} PS {})", HashStr(st.vs), HashStr(st.ps));
+				}
+				// Per-frame sim step + upload, on the thread that draws the water.
+				const auto f = g_frames.load();
+				if (g_lastSimFrame.exchange(f) != f) render::Frame(a_s.ctx);
+			}
+
 			if (!a_s.skip && water && g_injectOn && cfg.injectEnabled) {
 				a_s.injected = render::BindForWaterDraw(a_s.ctx, st.vs, st.ps, st.vsPtr, st.psPtr, a_s.restore);
 				if (a_s.injected) ++g_injectedDraws;
@@ -527,9 +541,18 @@ namespace wp::d3d
 		// ------------------------------------------------------------------
 		// hooks
 		// ------------------------------------------------------------------
-		void RecordShader(char a_type, ID3D11DeviceChild* a_obj, const void* a_code, SIZE_T a_len)
+		void RecordShader(ID3D11Device* a_dev, char a_type, ID3D11DeviceChild* a_obj, const void* a_code, SIZE_T a_len)
 		{
 			const auto h = Fnv1a(a_code, a_len);
+			if (a_dev) {
+				ID3D11Device* none = nullptr;
+				if (g_anyDevice.compare_exchange_strong(none, a_dev)) a_dev->AddRef();
+				const auto& cfg = Config::Get();
+				if ((a_type == 'V' ? cfg.waterVS : cfg.waterPS).contains(h)) {
+					none = nullptr;
+					if (g_waterDevice.compare_exchange_strong(none, a_dev)) a_dev->AddRef();
+				}
+			}
 			a_obj->SetPrivateData(kHashGuid, sizeof(h), &h);
 			++g_shadersCreated;
 			std::lock_guard l(g_shaderMutex);
@@ -544,14 +567,14 @@ namespace wp::d3d
 		HRESULT STDMETHODCALLTYPE hk_CreateVS(ID3D11Device* a_dev, const void* a_code, SIZE_T a_len, ID3D11ClassLinkage* a_link, ID3D11VertexShader** a_out)
 		{
 			const HRESULT hr = o_CreateVS(a_dev, a_code, a_len, a_link, a_out);
-			if (SUCCEEDED(hr) && a_out && *a_out) RecordShader('V', *a_out, a_code, a_len);
+			if (SUCCEEDED(hr) && a_out && *a_out) RecordShader(a_dev, 'V', *a_out, a_code, a_len);
 			return hr;
 		}
 
 		HRESULT STDMETHODCALLTYPE hk_CreatePS(ID3D11Device* a_dev, const void* a_code, SIZE_T a_len, ID3D11ClassLinkage* a_link, ID3D11PixelShader** a_out)
 		{
 			const HRESULT hr = o_CreatePS(a_dev, a_code, a_len, a_link, a_out);
-			if (SUCCEEDED(hr) && a_out && *a_out) RecordShader('P', *a_out, a_code, a_len);
+			if (SUCCEEDED(hr) && a_out && *a_out) RecordShader(a_dev, 'P', *a_out, a_code, a_len);
 			return hr;
 		}
 
@@ -673,13 +696,35 @@ namespace wp::d3d
 		void OnFrame(IDXGISwapChain* a_sc)
 		{
 			if (!g_device) {
-				if (SUCCEEDED(a_sc->GetDevice(IID_PPV_ARGS(&g_device)))) {
+				// Prefer the device that created the water shaders. Swap chain GetDevice can
+				// fail when something (frame generation / upscalers) wraps the swap chain.
+				ID3D11Device* dev = g_waterDevice.load();
+				static bool loggedWait = false;
+				if (!dev) {
+					ID3D11Device* scDev = nullptr;
+					const HRESULT hr = a_sc->GetDevice(IID_PPV_ARGS(&scDev));
+					if (SUCCEEDED(hr) && scDev) {
+						dev = scDev;  // keeps the reference GetDevice added
+					} else if (!loggedWait) {
+						loggedWait = true;
+						log::warn("swap chain GetDevice failed ({:08X}); waiting for the game to create its water shaders",
+							static_cast<unsigned>(hr));
+					}
+				} else {
+					dev->AddRef();
+				}
+				if (dev) {
+					g_device = dev;
 					g_device->GetImmediateContext(&g_immediate);
 					InstallContextHooks(g_immediate);
 					DXGI_SWAP_CHAIN_DESC d{};
-					a_sc->GetDesc(&d);
+					if (FAILED(a_sc->GetDesc(&d))) d = {};
 					g_hwnd = d.OutputWindow;
-					log::info("first Present: device {:p}, {}x{}, window {:p}", static_cast<void*>(g_device), d.BufferDesc.Width, d.BufferDesc.Height, static_cast<void*>(g_hwnd));
+					if (!g_hwnd) g_hwnd = FindWindowA("Fallout4", nullptr);
+					if (!g_hwnd) g_hwnd = GetForegroundWindow();
+					log::info("device acquired: {:p} ({}), immediate context {:p}, window {:p}",
+						static_cast<void*>(g_device), g_waterDevice.load() == g_device ? "from water shader creation" : "from swap chain",
+						static_cast<void*>(g_immediate), static_cast<void*>(g_hwnd));
 					std::thread(TitleThread).detach();
 					render::Init(g_device, g_immediate);
 				}
@@ -707,7 +752,6 @@ namespace wp::d3d
 			Heartbeat();
 			HandleHotkeys();
 			UpdateStatus();
-			if (g_immediate) render::Frame(g_immediate);
 		}
 
 		HRESULT STDMETHODCALLTYPE hk_Present(IDXGISwapChain* a_sc, UINT a_sync, UINT a_flags)
