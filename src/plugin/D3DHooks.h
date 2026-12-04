@@ -25,6 +25,7 @@
 #include <d3d11.h>
 
 #include <cstdint>
+#include <cstddef>
 
 namespace wp::d3d
 {

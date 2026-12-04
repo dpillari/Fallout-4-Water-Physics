@@ -7,6 +7,7 @@
 #include <d3d11.h>
 
 #include <cstdint>
+#include <cstddef>
 #include <memory>
 
 namespace wp::render
