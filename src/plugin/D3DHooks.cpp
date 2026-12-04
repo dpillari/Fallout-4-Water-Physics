@@ -10,6 +10,7 @@
 #include <d3dcompiler.h>
 #include <dxgi1_2.h>
 #include <wrl/client.h>
+#include <MinHook.h>
 
 #include <algorithm>
 #include <array>
@@ -92,7 +93,6 @@ namespace wp::d3d
 		std::atomic<ID3D11Device*> g_waterDevice{ nullptr };  // device that created the water shaders
 		std::atomic<ID3D11Device*> g_anyDevice{ nullptr };    // first device seen creating shaders
 		std::atomic<std::uint64_t> g_lastSimFrame{ ~0ull };
-		ID3D11DeviceContext* g_immediate{};
 		HWND                 g_hwnd{};
 
 		struct ShaderRecord
@@ -111,8 +111,12 @@ namespace wp::d3d
 			ID3D11VertexShader* vsPtr{};
 			ID3D11PixelShader*  psPtr{};
 		};
+		// The immediate context can be used from several game threads (serialized by the
+		// game), so its state must not be thread-local. Other contexts: per thread.
+		CtxState                                                     g_immState;
 		thread_local std::unordered_map<ID3D11DeviceContext*, CtxState> t_ctxState;
-		CtxState& State(ID3D11DeviceContext* a_ctx) { return t_ctxState[a_ctx]; }
+		ID3D11DeviceContext* g_immediate{};
+		CtxState&            State(ID3D11DeviceContext* a_ctx) { return a_ctx == g_immediate ? g_immState : t_ctxState[a_ctx]; }
 
 		// capture
 		enum class Capture { Idle, Requested, Active };
@@ -137,7 +141,7 @@ namespace wp::d3d
 
 		// diagnostics (heartbeat every 5 s in the log)
 		std::atomic<std::uint64_t> g_frames{ 0 }, g_waterDraws{ 0 }, g_injectedDraws{ 0 }, g_draws{ 0 };
-		std::atomic<std::uint64_t> g_shadersCreated{ 0 }, g_shaderSets{ 0 };
+		std::atomic<std::uint64_t> g_shadersCreated{ 0 }, g_shaderSets{ 0 }, g_waterBinds{ 0 };
 		std::chrono::steady_clock::time_point g_lastBeat{};
 
 		// ------------------------------------------------------------------
@@ -574,16 +578,6 @@ namespace wp::d3d
 		};
 		std::vector<CtxHook> g_ctxHooks;
 		void**               g_ctxVtbl{};
-		thread_local int     t_hookDepth = 0;
-
-		// Re-entered through another mod's chain: go straight to the real d3d11 function.
-		template <class F>
-		F Truth(F a_orig, int a_index)
-		{
-			for (auto& h : g_ctxHooks)
-				if (h.index == a_index) return reinterpret_cast<F>(h.truth);
-			return a_orig;
-		}
 
 		HRESULT STDMETHODCALLTYPE hk_CreateVS(ID3D11Device* a_dev, const void* a_code, SIZE_T a_len, ID3D11ClassLinkage* a_link, ID3D11VertexShader** a_out)
 		{
@@ -632,50 +626,39 @@ namespace wp::d3d
 			++g_shaderSets;
 			st.psPtr = a_ps;
 			st.ps = GetTag(a_ps);
+			if (st.ps && Config::Get().waterPS.contains(st.ps)) ++g_waterBinds;
 			o_PSSetShader(a_ctx, a_ps, a_ci, a_n);
 		}
 
 		void STDMETHODCALLTYPE hk_DrawIndexed(ID3D11DeviceContext* a_ctx, UINT a_count, UINT a_start, INT a_base)
 		{
-			if (t_hookDepth > 0) return Truth(o_DrawIndexed, kCtx_DrawIndexed)(a_ctx, a_count, a_start, a_base);
 			DrawScope s{ a_ctx };
 			BeginDraw(s, "DrawIndexed", g_capture == Capture::Active ? std::format("{},{},{}", a_count, a_start, a_base) : "");
-			++t_hookDepth;
 			if (!s.skip) o_DrawIndexed(a_ctx, a_count, a_start, a_base);
-			--t_hookDepth;
 			EndDraw(s);
 		}
 
 		void STDMETHODCALLTYPE hk_Draw(ID3D11DeviceContext* a_ctx, UINT a_count, UINT a_start)
 		{
-			if (t_hookDepth > 0) return Truth(o_Draw, kCtx_Draw)(a_ctx, a_count, a_start);
 			DrawScope s{ a_ctx };
 			BeginDraw(s, "Draw", g_capture == Capture::Active ? std::format("{},{}", a_count, a_start) : "");
-			++t_hookDepth;
 			if (!s.skip) o_Draw(a_ctx, a_count, a_start);
-			--t_hookDepth;
 			EndDraw(s);
 		}
 
 		void STDMETHODCALLTYPE hk_DrawIndexedInstanced(ID3D11DeviceContext* a_ctx, UINT a_count, UINT a_inst, UINT a_start, INT a_base, UINT a_startInst)
 		{
-			if (t_hookDepth > 0) return Truth(o_DrawIndexedInstanced, kCtx_DrawIndexedInstanced)(a_ctx, a_count, a_inst, a_start, a_base, a_startInst);
 			DrawScope s{ a_ctx };
 			BeginDraw(s, "DrawIndexedInstanced", g_capture == Capture::Active ? std::format("{}x{},{},{}", a_count, a_inst, a_start, a_base) : "");
-			++t_hookDepth;
 			if (!s.skip) o_DrawIndexedInstanced(a_ctx, a_count, a_inst, a_start, a_base, a_startInst);
-			--t_hookDepth;
 			EndDraw(s);
 		}
 
 		void STDMETHODCALLTYPE hk_DrawInstanced(ID3D11DeviceContext* a_ctx, UINT a_count, UINT a_inst, UINT a_start, UINT a_startInst)
 		{
-			if (t_hookDepth > 0) return Truth(o_DrawInstanced, kCtx_DrawInstanced)(a_ctx, a_count, a_inst, a_start, a_startInst);
 			DrawScope s{ a_ctx };
 			BeginDraw(s, "DrawInstanced", g_capture == Capture::Active ? std::format("{}x{},{}", a_count, a_inst, a_start) : "");
-			++t_hookDepth;
 			if (!s.skip) o_DrawInstanced(a_ctx, a_count, a_inst, a_start, a_startInst);
-			--t_hookDepth;
 			EndDraw(s);
 		}
 
@@ -692,37 +675,17 @@ namespace wp::d3d
 			return "unknown";
 		}
 
-		void PatchSlot(void** a_vtbl, int a_index, void* a_value)
-		{
-			DWORD old{};
-			VirtualProtect(&a_vtbl[a_index], sizeof(void*), PAGE_EXECUTE_READWRITE, &old);
-			a_vtbl[a_index] = a_value;
-			VirtualProtect(&a_vtbl[a_index], sizeof(void*), old, &old);
-		}
-
 		template <class F>
 		void AddCtxHook(int a_index, F a_hook, F& a_orig, const char* a_name)
 		{
-			CtxHook h{ a_index, reinterpret_cast<void*>(a_hook), reinterpret_cast<void**>(&a_orig), g_ctxVtbl[a_index], a_name };
-			a_orig = reinterpret_cast<F>(g_ctxVtbl[a_index]);
-			log::info("hooking {} (current target in {})", a_name, ModuleOf(g_ctxVtbl[a_index]));
-			PatchSlot(g_ctxVtbl, a_index, h.hook);
-			g_ctxHooks.push_back(h);
+			void* target = g_ctxVtbl[a_index];
+			const auto c = MH_CreateHook(target, reinterpret_cast<void*>(a_hook), reinterpret_cast<void**>(&a_orig));
+			const auto e = c == MH_OK ? MH_EnableHook(target) : c;
+			log::info("hooking {} in {}: {}", a_name, ModuleOf(target), e == MH_OK ? "ok" : MH_StatusToString(e));
+			g_ctxHooks.push_back({ a_index, reinterpret_cast<void*>(a_hook), reinterpret_cast<void**>(&a_orig), target, a_name });
 		}
 
-		// Called every frame: if another mod replaced one of our entries, go back in
-		// front of it and chain to it.
-		void EnsureContextHooks()
-		{
-			if (!g_ctxVtbl) return;
-			for (auto& h : g_ctxHooks) {
-				void* cur = g_ctxVtbl[h.index];
-				if (cur == h.hook) continue;
-				log::warn("{} hook was replaced by {} - re-hooking in front of it and chaining", h.name, ModuleOf(cur));
-				*h.orig = cur;
-				PatchSlot(g_ctxVtbl, h.index, h.hook);
-			}
-		}
+		void EnsureContextHooks() {}  // inline hooks survive vtable resets; nothing to do
 
 		void InstallContextHooks(ID3D11DeviceContext* a_ctx)
 		{
@@ -730,13 +693,15 @@ namespace wp::d3d
 			if (done || !a_ctx) return;
 			done = true;
 			g_ctxVtbl = *reinterpret_cast<void***>(a_ctx);
+			// Inline hooks on the d3d11 functions themselves: other software resets the
+			// context vtable every frame, which removed vtable hooks.
 			AddCtxHook(kCtx_VSSetShader, &hk_VSSetShader, o_VSSetShader, "VSSetShader");
 			AddCtxHook(kCtx_PSSetShader, &hk_PSSetShader, o_PSSetShader, "PSSetShader");
 			AddCtxHook(kCtx_DrawIndexed, &hk_DrawIndexed, o_DrawIndexed, "DrawIndexed");
 			AddCtxHook(kCtx_Draw, &hk_Draw, o_Draw, "Draw");
 			AddCtxHook(kCtx_DrawIndexedInstanced, &hk_DrawIndexedInstanced, o_DrawIndexedInstanced, "DrawIndexedInstanced");
 			AddCtxHook(kCtx_DrawInstanced, &hk_DrawInstanced, o_DrawInstanced, "DrawInstanced");
-			log::info("context hooks installed on the game's immediate context (vtable {:p})", static_cast<void*>(g_ctxVtbl));
+			log::info("context hooks installed (vtable {:p})", static_cast<void*>(g_ctxVtbl));
 		}
 
 		void Heartbeat()
@@ -760,9 +725,9 @@ namespace wp::d3d
 			const bool havePlayer = game::GetPlayerPosition(p);
 
 			log::info("status: frames={} draws={} shader-binds={} | shaders seen={} (unique {}) | water shaders created by game: VS {}/{} PS {}/{} | "
-					  "water draws={} injected={} | replacements ready VS {} PS {} | inject={} | player {}",
+					  "water binds={} water draws={} injected={} | replacements ready VS {} PS {} | inject={} | player {}",
 				g_frames.load(), g_draws.exchange(0), g_shaderSets.exchange(0), g_shadersCreated.load(), recorded, waterVSKnown, cfg.waterVS.size(),
-				waterPSKnown, cfg.waterPS.size(), g_waterDraws.exchange(0), g_injectedDraws.exchange(0), readyVS, readyPS,
+				waterPSKnown, cfg.waterPS.size(), g_waterBinds.exchange(0), g_waterDraws.exchange(0), g_injectedDraws.exchange(0), readyVS, readyPS,
 				g_injectOn.load(), havePlayer ? std::format("{:.0f} {:.0f} {:.0f}", p.x, p.y, p.z) : std::string("n/a"));
 
 			if (first && recorded == 0) {
@@ -848,6 +813,9 @@ namespace wp::d3d
 
 	bool Install()
 	{
+		if (const auto st = MH_Initialize(); st != MH_OK && st != MH_ERROR_ALREADY_INITIALIZED) {
+			log::error("MinHook init failed: {}", MH_StatusToString(st));
+		}
 		WNDCLASSEXA wc{ sizeof(wc) };
 		wc.lpfnWndProc = DefWindowProcA;
 		wc.hInstance = GetModuleHandleA(nullptr);

@@ -15,6 +15,9 @@ set_policy("package.requires_lock", true)
 
 add_rules("mode.debug", "mode.releasedbg")
 
+-- Inline function hooks for D3D11 draw calls (vtable entries get reset by other software each frame).
+add_requires("minhook")
+
 target("WaterPhysics")
     -- Rule from CommonLibF4: generates the F4SE version export / plugin info.
     add_rules("commonlibf4.plugin", {
@@ -27,4 +30,5 @@ target("WaterPhysics")
     add_headerfiles("src/core/*.h", "src/plugin/*.h")
     add_includedirs("src")
     add_defines("NOMINMAX", "WIN32_LEAN_AND_MEAN")
+    add_packages("minhook")
     add_syslinks("d3d11", "dxgi", "d3dcompiler", "dxguid", "user32")
