@@ -26,17 +26,20 @@ namespace wp
 			SimSettings c;
 			c.gridSize = 192;
 			c.cellSize = 48.0f;
-			c.stiffness = 0.016f;
-			c.damping = 0.991f;
-			c.displacementScale = 0.15f;
+			c.stiffness = 0.025f;
+			c.damping = 0.997f;
+			c.displacementScale = 0.6f;
+			c.smoothing = 0.005f;
 			c.spongeWidth = 10;
-			c.maxHeight = 40.0f;
+			c.maxHeight = 80.0f;
 			return c;
 		}();
 
+		float       splashStrength{ 2.5f };  // impulse per unit of vertical speed when crossing the surface
+
 		// [Tessellation]
 		bool        tessEnabled{ true };
-		float       tessSpacing{ 48.0f };    // target units per segment near the camera
+		float       tessSpacing{ 32.0f };    // target units per segment near the camera
 		float       tessNear{ 2000.0f };     // full detail within this distance
 		float       tessFar{ 8000.0f };      // no subdivision beyond this distance
 		float       tessMaxFactor{ 64.0f };

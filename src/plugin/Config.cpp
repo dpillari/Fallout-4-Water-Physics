@@ -91,6 +91,8 @@ namespace wp
 		coarse.damping = ReadF("CoarseWaves", "Damping", coarse.damping);
 		coarse.displacementScale = ReadF("CoarseWaves", "DisplacementScale", coarse.displacementScale);
 		coarse.maxHeight = ReadF("CoarseWaves", "MaxHeight", coarse.maxHeight);
+		coarse.smoothing = ReadF("CoarseWaves", "Smoothing", coarse.smoothing);
+		splashStrength = ReadF("CoarseWaves", "SplashStrength", splashStrength);
 
 		tessEnabled = ReadB("Tessellation", "Enabled", tessEnabled);
 		tessSpacing = ReadF("Tessellation", "Spacing", tessSpacing);
