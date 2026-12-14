@@ -89,6 +89,49 @@ WP_DSOut DSMain(WP_HSConst pc, float3 bary : SV_DomainLocation, const OutputPatc
 	WP_OrigVS({ds_args});
 	return o;
 }}
+
+// ---- geometry-shader refinement (finer than the 64-per-edge tessellation limit)
+// DSMainGS only interpolates the inputs; GSMain splits each tessellated triangle into
+// an n x n grid (n = wpTess2.x, 1..4) and runs the original VS code on every vertex.
+[domain("tri")]
+WP_CP DSMainGS(WP_HSConst pc, float3 bary : SV_DomainLocation, const OutputPatch<WP_CP, 3> p)
+{{
+	WP_CP c;
+{gs_interp}
+	return c;
+}}
+
+WP_CP WP_LerpCP(WP_CP a, WP_CP b, WP_CP c, float u, float v)
+{{
+	WP_CP o;
+{gs_lerp}
+	return o;
+}}
+
+void WP_EmitCP(WP_CP p, inout TriangleStream<WP_DSOut> os)
+{{
+	WP_DSOut o;
+	WP_OrigVS({gs_args});
+	os.Append(o);
+}}
+
+// Rows step toward t[1], columns toward t[2]; strips B0,T0,B1,T1,...,Bk keep the
+// winding of the input triangle. 4x4 = 4 strips, 9+7+5+3 = 24 vertices.
+[maxvertexcount(24)]
+void GSMain(triangle WP_CP t[3], inout TriangleStream<WP_DSOut> os)
+{{
+	const int   n   = clamp((int)wpTess2.x, 1, 4);
+	const float inv = 1.0 / n;
+	[loop] for (int j = 0; j < n; ++j) {{
+		const int k = n - j;
+		[loop] for (int i = 0; i < k; ++i) {{
+			WP_EmitCP(WP_LerpCP(t[0], t[1], t[2], j * inv, i * inv), os);        // bottom row
+			WP_EmitCP(WP_LerpCP(t[0], t[1], t[2], (j + 1) * inv, i * inv), os);  // top row
+		}}
+		WP_EmitCP(WP_LerpCP(t[0], t[1], t[2], j * inv, k * inv), os);            // last bottom
+		os.RestartStrip();
+	}}
+}}
 '''
 
 
@@ -132,8 +175,14 @@ def build_tess(blob):
     ds_interp = '\n'.join('\t%s iv%d = p[0].v%d * bary.x + p[1].v%d * bary.y + p[2].v%d * bary.z;'
                           % (ty(e), e['reg'], e['reg'], e['reg'], e['reg']) for e in ins)
     ds_args = ', '.join(['iv%d' % e['reg'] for e in ins] + ['o.o%d' % e['reg'] for e in outs])
+    gs_interp = '\n'.join('\tc.v%d = p[0].v%d * bary.x + p[1].v%d * bary.y + p[2].v%d * bary.z;'
+                          % (e['reg'], e['reg'], e['reg'], e['reg']) for e in ins)
+    gs_lerp = '\n'.join('\to.v%d = a.v%d + (b.v%d - a.v%d) * u + (c.v%d - a.v%d) * v;'
+                        % ((e['reg'],) * 6) for e in ins)
+    gs_args = ', '.join(['p.v%d' % e['reg'] for e in ins] + ['o.o%d' % e['reg'] for e in outs])
     return hlsl + TEMPLATE.format(cp_fields=cp_fields, ds_fields=ds_fields, vs_params=vs_params, vs_copy=vs_copy,
-                                  pos='v%d' % pos[0]['reg'], ds_interp=ds_interp, ds_args=ds_args), None
+                                  pos='v%d' % pos[0]['reg'], ds_interp=ds_interp, ds_args=ds_args,
+                                  gs_interp=gs_interp, gs_lerp=gs_lerp, gs_args=gs_args), None
 
 
 def fnv1a64(b):

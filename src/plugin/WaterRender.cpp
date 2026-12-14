@@ -35,6 +35,7 @@ namespace wp::render
 			float water[4];   // waterZ, coarseEnabled, 0, 0
 			float tess[4];    // spacing, near, far, maxFactor
 			float grid2[4];   // coarse layer: originX, originY, cellSize, gridSize
+			float tess2[4];   // gsSubdiv, fineGeometryScale, 0, 0
 		};
 
 		ID3D11Device*                    g_dev{};
@@ -66,7 +67,9 @@ namespace wp::render
 		{
 			ComPtr<ID3D11VertexShader> vs;
 			ComPtr<ID3D11HullShader>   hs;
-			ComPtr<ID3D11DomainShader> ds;
+			ComPtr<ID3D11DomainShader>   ds;
+			ComPtr<ID3D11DomainShader>   dsGS;  // passthrough DS feeding the geometry shader
+			ComPtr<ID3D11GeometryShader> gs;
 		};
 		std::unordered_map<std::uint64_t, TessSet> g_tess;  // by original water VS hash
 		std::atomic<std::uint64_t>                 g_tessDraws{ 0 };
@@ -115,6 +118,8 @@ namespace wp::render
 			d.tess[1] = cfg.tessNear;
 			d.tess[2] = cfg.tessFar;
 			d.tess[3] = cfg.tessMaxFactor;
+			d.tess2[0] = static_cast<float>(cfg.gsSubdiv);
+			d.tess2[1] = cfg.fineGeometryScale;
 			if (g_sim2) {
 				d.grid2[0] = g_sim2->OriginX();
 				d.grid2[1] = g_sim2->OriginY();
@@ -404,21 +409,28 @@ namespace wp::render
 			a_ctx->HSGetConstantBuffers(0, 14, a_r.hsCB);
 			a_ctx->DSGetConstantBuffers(0, 14, a_r.dsCB);
 			a_ctx->DSGetShaderResources(t, 2, a_r.dsSRV);
+			a_ctx->GSGetShader(&a_r.gs, nullptr, nullptr);
+			a_ctx->GSGetConstantBuffers(0, 14, a_r.gsCB);
+			a_ctx->GSGetShaderResources(t, 2, a_r.gsSRV);
+			const bool useGS = cfg.gsSubdiv > 1 && tessIt->second.gs && tessIt->second.dsGS;
 
 			// HS/DS see the same constant buffers the game gave the VS (+ ours).
 			ID3D11Buffer* vsCBs[14]{};
 			a_ctx->VSGetConstantBuffers(0, 14, vsCBs);
 			a_ctx->HSSetConstantBuffers(0, 14, vsCBs);
 			a_ctx->DSSetConstantBuffers(0, 14, vsCBs);
+			a_ctx->GSSetConstantBuffers(0, 14, vsCBs);
 			for (auto* c : vsCBs)
 				if (c) c->Release();
 			a_ctx->DSSetShaderResources(t, 2, srvs);
+			a_ctx->GSSetShaderResources(t, 2, srvs);
 
 			a_r.origVS = a_vsPtr;
 			a_r.swappedVS = true;
 			d3d::SetVSRaw(a_ctx, tessIt->second.vs.Get());
 			a_ctx->HSSetShader(tessIt->second.hs.Get(), nullptr, 0);
-			a_ctx->DSSetShader(tessIt->second.ds.Get(), nullptr, 0);
+			a_ctx->DSSetShader(useGS ? tessIt->second.dsGS.Get() : tessIt->second.ds.Get(), nullptr, 0);
+			a_ctx->GSSetShader(useGS ? tessIt->second.gs.Get() : nullptr, nullptr, 0);
 			a_ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_3_CONTROL_POINT_PATCHLIST);
 			++g_tessDraws;
 		} else if (auto it = g_replVS.find(a_vs); it != g_replVS.end()) {
@@ -457,6 +469,12 @@ namespace wp::render
 			a_ctx->HSSetConstantBuffers(0, 14, a_r.hsCB);
 			a_ctx->DSSetConstantBuffers(0, 14, a_r.dsCB);
 			a_ctx->DSSetShaderResources(t, 2, a_r.dsSRV);
+			a_ctx->GSSetShader(a_r.gs, nullptr, 0);
+			a_ctx->GSSetConstantBuffers(0, 14, a_r.gsCB);
+			a_ctx->GSSetShaderResources(t, 2, a_r.gsSRV);
+			release(a_r.gs);
+			for (auto* p : a_r.gsCB) release(p);
+			for (auto* p : a_r.gsSRV) release(p);
 			release(a_r.hs);
 			release(a_r.ds);
 			for (auto* p : a_r.hsCB) release(p);
@@ -528,6 +546,16 @@ namespace wp::render
 					continue;
 				}
 				TessSet set;
+				// Optional geometry-shader refinement; a failure here just disables it for this set.
+				if (auto dsg = Compile(f, "ds_5_0", "DSMainGS")) {
+					if (auto gsc = Compile(f, "gs_5_0", "GSMain")) {
+						if (FAILED(g_dev->CreateDomainShader(dsg->GetBufferPointer(), dsg->GetBufferSize(), nullptr, &set.dsGS)) ||
+							FAILED(g_dev->CreateGeometryShader(gsc->GetBufferPointer(), gsc->GetBufferSize(), nullptr, &set.gs))) {
+							set.dsGS.Reset();
+							set.gs.Reset();
+						}
+					}
+				}
 				if (FAILED(g_dev->CreateVertexShader(vsc->GetBufferPointer(), vsc->GetBufferSize(), nullptr, &set.vs)) ||
 					FAILED(g_dev->CreateHullShader(hsc->GetBufferPointer(), hsc->GetBufferSize(), nullptr, &set.hs)) ||
 					FAILED(g_dev->CreateDomainShader(dsc->GetBufferPointer(), dsc->GetBufferSize(), nullptr, &set.ds))) {

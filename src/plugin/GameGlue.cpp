@@ -11,9 +11,12 @@
 
 #include <Windows.h>
 
+#include <algorithm>
 #include <format>
 #include <mutex>
+#include <atomic>
 #include <unordered_map>
+#include <unordered_set>
 #include <utility>
 
 namespace wp::game
@@ -26,55 +29,79 @@ namespace wp::game
 
 		// Last known sphere centre per actor (form ID), for volume displacement.
 		std::unordered_map<std::uint32_t, Vec3> g_lastActorPos;
+		std::atomic<int>                        g_actorsInWater{ 0 };
+		std::atomic<bool>                       g_taskPending{ false };
 
-		// --------------------------------------------------------------
-		// RE-TODO: per-frame main-thread update.
-		// Hook a function the game calls once per frame on the main thread
-		// (common choices: PlayerCharacter::Update vfunc, or the main loop
-		// update). Look up its Address Library ID / vtable index for your
-		// game version, then install with F4SE::GetTrampoline() / REL::Relocation.
-		// --------------------------------------------------------------
+		// Runs on the game's main thread (queued via F4SE's task interface each frame).
+		// NPCs and creatures near the player push water like the player does.
 		void MainThreadUpdate()
 		{
+			g_taskPending = false;
 			const auto& cfg = Config::Get();
+			if (!cfg.actorsEnabled) {
+				g_lastActorPos.clear();
+				g_actorsInWater = 0;
+				return;
+			}
+			auto* player = RE::PlayerCharacter::GetSingleton();
+			auto* lists = RE::ProcessLists::GetSingleton();
+			if (!player || !lists) return;
 
-			// ---- Actors -> water (wakes). RE-VERIFY member names. ----
-			// auto* lists = RE::ProcessLists::GetSingleton();
-			// for (auto& handle : lists->highActorHandles) {
-			//     auto actor = handle.get();
-			//     if (!actor || actor.get() == RE::PlayerCharacter::GetSingleton()) continue;
-			//     const auto& loc = actor->data.location;
-			//     Vec3 c{ loc.x, loc.y, loc.z + 15.0f };
-			//     const float waterZ = GetWaterHeight(c, cfg.waterZ);
-			//     if (c.z - 30.0f > waterZ) { g_lastActorPos.erase(actor->formID); continue; }
-			//     auto [it, first] = g_lastActorPos.try_emplace(actor->formID, c);
-			//     PushSphereMove({ first ? c : it->second, c, 30.0f, waterZ });
-			//     it->second = c;
-			// }
+			const auto&                        pl = player->data.location;
+			const float                        maxD2 = cfg.actorMaxDistance * cfg.actorMaxDistance;
+			std::unordered_set<std::uint32_t> seen;
+			int                                inWater = 0;
 
-			// ---- Water -> loose objects (buoyancy). ----
-			// if (cfg.buoyancyEnabled) {
-			//     auto snap = render::Snapshot();
-			//     For each loaded reference with a dynamic Havok body near the player:
-			//       1. build 4-8 Probe points from its bounding box corners (world space)
-			//       2. wp::ComputeBuoyancy(probes, mass, [&](float x, float y){
-			//              return GetWaterHeight({x,y,0}, cfg.waterZ) + snap->SampleHeight(x, y); }, cfg.buoyancy)
-			//       3. apply each force as an impulse at its point on the rigid body.
-			//          Havok uses a scaled world: positions * 0.0142875 (game units -> Havok).
-			//          Apply via the body's hknp/bhk interface. RE-TODO: find the
-			//          "apply point impulse" call in your CommonLibF4 fork.
-			// }
-			(void)cfg;
+			auto visit = [&](RE::BSTArray<RE::ActorHandle>& a_handles) {
+				for (auto& handle : a_handles) {
+					const auto ptr = handle.get();
+					RE::Actor* actor = ptr.get();
+					if (!actor || actor == player) continue;
+					const auto&   loc = actor->data.location;
+					const float   dx = loc.x - pl.x, dy = loc.y - pl.y;
+					const auto    id = actor->GetFormID();
+					if (dx * dx + dy * dy > maxD2 || seen.contains(id)) continue;
+
+					const auto bmin = actor->GetBoundMin();
+					const auto bmax = actor->GetBoundMax();
+					const float r = std::clamp(0.5f * std::max(bmax.x - bmin.x, bmax.y - bmin.y), cfg.actorMinRadius, cfg.actorMaxRadius);
+					const Vec3  c{ loc.x, loc.y, loc.z + r * 0.5f };
+
+					float waterZ = 0.0f;
+					if (!render::WaterHeightNear(Vec3{ loc.x, loc.y, loc.z }, waterZ) || c.z - r > waterZ) {
+						g_lastActorPos.erase(id);  // not in water
+						continue;
+					}
+					seen.insert(id);
+					++inWater;
+					auto [it, first] = g_lastActorPos.try_emplace(id, c);
+					PushSphereMove({ first ? c : it->second, c, r, waterZ });
+					it->second = c;
+				}
+			};
+			visit(lists->highActorHandles);
+			visit(lists->middleHighActorHandles);
+
+			std::erase_if(g_lastActorPos, [&](const auto& kv) { return !seen.contains(kv.first); });
+			g_actorsInWater = inWater;
 		}
 	}
 
 	void Install()
 	{
-		// RE-TODO: install the main-thread hook that calls MainThreadUpdate().
-		// Until then: player wake + rain test work, NPC wakes and buoyancy are off.
-		log::info("game glue: main-thread hook not installed yet (RE-TODO) - player wake and rain test only");
-		(void)&MainThreadUpdate;
+		log::info("game glue: NPC/creature water displacement via F4SE task interface ({})",
+			F4SE::GetTaskInterface() ? "available" : "MISSING - NPC wakes off");
 	}
+
+	void QueueMainThreadUpdate()
+	{
+		// One-shot task per frame (supported by every F4SE version); never more than one queued.
+		auto* task = F4SE::GetTaskInterface();
+		if (!task || g_taskPending.exchange(true)) return;
+		task->AddTask([] { MainThreadUpdate(); });
+	}
+
+	int ActorsInWater() { return g_actorsInWater.load(); }
 
 	bool GetPlayerPosition(Vec3& a_out)
 	{

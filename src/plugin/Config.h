@@ -24,11 +24,11 @@ namespace wp
 		bool        coarseEnabled{ true };
 		SimSettings coarse = [] {
 			SimSettings c;
-			c.gridSize = 192;
-			c.cellSize = 48.0f;
-			c.stiffness = 0.025f;
-			c.damping = 0.997f;
-			c.displacementScale = 0.6f;
+			c.gridSize = 256;
+			c.cellSize = 24.0f;
+			c.stiffness = 0.045f;
+			c.damping = 0.998f;
+			c.displacementScale = 0.7f;
 			c.smoothing = 0.005f;
 			c.spongeWidth = 10;
 			c.maxHeight = 80.0f;
@@ -44,6 +44,14 @@ namespace wp
 		float       tessFar{ 8000.0f };      // no subdivision beyond this distance
 		float       tessMaxFactor{ 64.0f };
 		std::string tessTopology{ "triangle_cw" };  // flip to triangle_ccw if tessellated water vanishes
+		int         gsSubdiv{ 4 };           // geometry-shader split of each tessellated triangle (1 = off, max 4)
+		float       fineGeometryScale{ 1.0f };  // how much the fine ripple layer moves the geometry
+
+		// [Actors] NPCs and creatures pushing the water
+		bool  actorsEnabled{ true };
+		float actorMaxDistance{ 4000.0f };   // only actors this close to the player
+		float actorMinRadius{ 15.0f };
+		float actorMaxRadius{ 150.0f };
 
 		// [Rendering]
 		bool  injectEnabled{ true };

@@ -25,7 +25,9 @@ namespace wp::game
 		float x{ 0 }, y{ 0 }, radius{ 50.0f }, strength{ -10.0f };
 	};
 
-	void Install();  // main-thread hooks (RE-TODO)
+	void Install();
+	void QueueMainThreadUpdate();  // call once per frame (any thread): NPC wakes on the main thread
+	int  ActorsInWater();
 
 	bool  GetPlayerPosition(Vec3& a_out);  // feet position, game units
 	float GetWaterHeight(const Vec3& a_pos, float a_fallback);

@@ -32,6 +32,9 @@ namespace wp::render
 		ID3D11Buffer*             hsCB[14]{};
 		ID3D11Buffer*             dsCB[14]{};
 		ID3D11ShaderResourceView* dsSRV[2]{};
+		ID3D11GeometryShader*     gs{};
+		ID3D11Buffer*             gsCB[14]{};
+		ID3D11ShaderResourceView* gsSRV[2]{};
 	};
 
 	void Init(ID3D11Device* a_device, ID3D11DeviceContext* a_ctx);

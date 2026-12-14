@@ -21,6 +21,7 @@ cbuffer WaterPhysicsCB : register(WP_CB_REG)
 	float4 wpWater;   // waterZ, coarseEnabled, -, -
 	float4 wpTess;    // spacing (units per segment), near, far, maxFactor
 	float4 wpGrid2;   // coarse: originX, originY, cellSize, gridSize
+	float4 wpTess2;   // geometry-shader subdivision (1..4), fine-layer geometry scale, -, -
 };
 
 Texture2D<float> wpHeight  : register(WP_SRV_REG);
@@ -47,10 +48,11 @@ float WP_SampleGrid(Texture2D<float> tex, float4 grid, float2 worldXY)
 float WP_HeightFine(float2 worldXY)   { return WP_SampleGrid(wpHeight, wpGrid, worldXY); }
 float WP_HeightCoarse(float2 worldXY) { return wpWater.y > 0.0 ? WP_SampleGrid(wpHeight2, wpGrid2, worldXY) : 0.0; }
 
-// Geometry displacement (world units) used by the vertex / domain shaders.
+// Geometry displacement (world units) used by the vertex / domain / geometry shaders:
+// coarse waves plus (optionally) the fine ripples, now that the mesh is dense enough.
 float WP_Height(float2 worldXY)
 {
-	return WP_HeightCoarse(worldXY) * wpParams.x * wpParams.w;
+	return (WP_HeightCoarse(worldXY) + WP_HeightFine(worldXY) * wpTess2.y) * wpParams.x * wpParams.w;
 }
 
 // Surface slope (dh/dx, dh/dy) of both layers: coarse at its true slope so lighting

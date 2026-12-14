@@ -3,6 +3,7 @@
 
 #include <Windows.h>
 
+#include <algorithm>
 #include <cctype>
 #include <format>
 #include <sstream>
@@ -101,6 +102,13 @@ namespace wp
 		tessMaxFactor = ReadF("Tessellation", "MaxFactor", tessMaxFactor);
 		tessTopology = ReadStr("Tessellation", "Topology", tessTopology.c_str());
 		if (tessTopology != "triangle_cw" && tessTopology != "triangle_ccw") tessTopology = "triangle_cw";
+		gsSubdiv = std::clamp(ReadI("Tessellation", "GeometrySubdivision", gsSubdiv), 1, 4);
+		fineGeometryScale = ReadF("Rendering", "FineGeometryScale", fineGeometryScale);
+
+		actorsEnabled = ReadB("Actors", "Enabled", actorsEnabled);
+		actorMaxDistance = ReadF("Actors", "MaxDistance", actorMaxDistance);
+		actorMinRadius = ReadF("Actors", "MinRadius", actorMinRadius);
+		actorMaxRadius = ReadF("Actors", "MaxRadius", actorMaxRadius);
 
 		injectEnabled = ReadB("Rendering", "Inject", injectEnabled);
 		srvSlot = ReadI("Rendering", "HeightTextureSlot", srvSlot);

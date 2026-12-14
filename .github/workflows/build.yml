@@ -23,7 +23,7 @@ jobs:
           $failed = 0; $ok = 0
           foreach ($f in Get-ChildItem $dir -Filter *.hlsl) {
             if ($f.Name.StartsWith("tess_")) {
-              $jobs = @(@("vs_5_0","VSMain"), @("hs_5_0","HSMain"), @("ds_5_0","DSMain"))
+              $jobs = @(@("vs_5_0","VSMain"), @("hs_5_0","HSMain"), @("ds_5_0","DSMain"), @("ds_5_0","DSMainGS"), @("gs_5_0","GSMain"))
             } elseif ($f.Name.StartsWith("vs_")) {
               $jobs = @(,@("vs_5_0","main"))
             } else {

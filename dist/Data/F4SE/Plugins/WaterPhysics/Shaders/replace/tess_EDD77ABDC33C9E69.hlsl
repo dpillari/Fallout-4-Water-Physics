@@ -153,3 +153,50 @@ WP_DSOut DSMain(WP_HSConst pc, float3 bary : SV_DomainLocation, const OutputPatc
 	WP_OrigVS(iv0, iv1, iv2, o.o0, o.o1, o.o2, o.o3, o.o4, o.o5, o.o6, o.o7);
 	return o;
 }
+
+// ---- geometry-shader refinement (finer than the 64-per-edge tessellation limit)
+// DSMainGS only interpolates the inputs; GSMain splits each tessellated triangle into
+// an n x n grid (n = wpTess2.x, 1..4) and runs the original VS code on every vertex.
+[domain("tri")]
+WP_CP DSMainGS(WP_HSConst pc, float3 bary : SV_DomainLocation, const OutputPatch<WP_CP, 3> p)
+{
+	WP_CP c;
+	c.v0 = p[0].v0 * bary.x + p[1].v0 * bary.y + p[2].v0 * bary.z;
+	c.v1 = p[0].v1 * bary.x + p[1].v1 * bary.y + p[2].v1 * bary.z;
+	c.v2 = p[0].v2 * bary.x + p[1].v2 * bary.y + p[2].v2 * bary.z;
+	return c;
+}
+
+WP_CP WP_LerpCP(WP_CP a, WP_CP b, WP_CP c, float u, float v)
+{
+	WP_CP o;
+	o.v0 = a.v0 + (b.v0 - a.v0) * u + (c.v0 - a.v0) * v;
+	o.v1 = a.v1 + (b.v1 - a.v1) * u + (c.v1 - a.v1) * v;
+	o.v2 = a.v2 + (b.v2 - a.v2) * u + (c.v2 - a.v2) * v;
+	return o;
+}
+
+void WP_EmitCP(WP_CP p, inout TriangleStream<WP_DSOut> os)
+{
+	WP_DSOut o;
+	WP_OrigVS(p.v0, p.v1, p.v2, o.o0, o.o1, o.o2, o.o3, o.o4, o.o5, o.o6, o.o7);
+	os.Append(o);
+}
+
+// Rows step toward t[1], columns toward t[2]; strips B0,T0,B1,T1,...,Bk keep the
+// winding of the input triangle. 4x4 = 4 strips, 9+7+5+3 = 24 vertices.
+[maxvertexcount(24)]
+void GSMain(triangle WP_CP t[3], inout TriangleStream<WP_DSOut> os)
+{
+	const int   n   = clamp((int)wpTess2.x, 1, 4);
+	const float inv = 1.0 / n;
+	[loop] for (int j = 0; j < n; ++j) {
+		const int k = n - j;
+		[loop] for (int i = 0; i < k; ++i) {
+			WP_EmitCP(WP_LerpCP(t[0], t[1], t[2], j * inv, i * inv), os);        // bottom row
+			WP_EmitCP(WP_LerpCP(t[0], t[1], t[2], (j + 1) * inv, i * inv), os);  // top row
+		}
+		WP_EmitCP(WP_LerpCP(t[0], t[1], t[2], j * inv, k * inv), os);            // last bottom
+		os.RestartStrip();
+	}
+}

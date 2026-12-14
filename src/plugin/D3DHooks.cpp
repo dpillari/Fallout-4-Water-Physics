@@ -726,8 +726,8 @@ namespace wp::d3d
 
 			std::string planes;
 			for (float h : render::DetectedWaterHeights()) planes += std::format("{}{:.0f}", planes.empty() ? "" : ",", h);
-			log::info("water planes on screen (world z): [{}] | player water height used: {:.0f}", planes,
-				havePlayer ? game::GetWaterHeight(p, cfg.waterZ) : 0.0f);
+			log::info("water planes on screen (world z): [{}] | player water height used: {:.0f} | NPCs in water: {}", planes,
+				havePlayer ? game::GetWaterHeight(p, cfg.waterZ) : 0.0f, game::ActorsInWater());
 			log::info("status: frames={} draws={} shader-binds={} | shaders seen={} (unique {}) | water shaders created by game: VS {}/{} PS {}/{} | "
 					  "water binds={} water draws={} injected={} tessellated={} | replacements ready VS {} PS {} tess {} | inject={} | player {}",
 				g_frames.load(), g_draws.exchange(0), g_shaderSets.exchange(0), g_shadersCreated.load(), recorded, waterVSKnown, cfg.waterVS.size(),
@@ -796,6 +796,7 @@ namespace wp::d3d
 			}
 
 			EnsureContextHooks();
+			game::QueueMainThreadUpdate();
 			++g_frames;
 			Heartbeat();
 			HandleHotkeys();
