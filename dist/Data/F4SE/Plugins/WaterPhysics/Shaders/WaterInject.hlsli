@@ -21,7 +21,7 @@ cbuffer WaterPhysicsCB : register(WP_CB_REG)
 	float4 wpWater;   // waterZ, coarseEnabled, -, -
 	float4 wpTess;    // spacing (units per segment), near, far, maxFactor
 	float4 wpGrid2;   // coarse: originX, originY, cellSize, gridSize
-	float4 wpTess2;   // geometry-shader subdivision (1..4), fine-layer geometry scale, -, -
+	float4 wpTess2;   // geometry-shader subdivision (1..4), fine-layer geometry scale, refraction strength, -
 };
 
 Texture2D<float> wpHeight  : register(WP_SRV_REG);
@@ -82,6 +82,13 @@ float3 WP_PerturbNormal(float3 n, float2 worldXY)
 {
 	float3 s = WP_Normal(worldXY);
 	return normalize(float3(n.xy + s.xy, n.z * s.z));
+}
+
+// Extra screen-space refraction offset from the simulated surface slope (same direction
+// convention as the game's normal.xy offset), weaker with distance so far water doesn't smear.
+float2 WP_RefractionOffset(float2 worldXY, float dist)
+{
+	return -WP_Slope(worldXY) * wpTess2.z * saturate(1500.0 / max(dist, 1.0));
 }
 
 // Tessellation factor for an edge between two camera-relative world positions:

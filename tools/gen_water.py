@@ -54,6 +54,11 @@ def find_water_group(recs):
     return score.most_common(1)[0][0]
 
 
+REFR_CODE = [
+    'float2 wpRefXY = v{v}.xy + cb12[35].xy;',
+    '{d} += WP_RefractionOffset(wpRefXY, length(v{v}.xyz));  // waves bend what is seen through the water',
+]
+
 fxp, out = sys.argv[1], sys.argv[2]
 data = open(fxp, 'rb').read()
 recs = records(data)
@@ -95,9 +100,13 @@ for k, r in enumerate(water):
                 '%s = WP_PerturbNormal(%s, wpWorldXY);' % (nreg, nreg),
             ]
             hook = 'perturb %s after #%d' % (nreg, idx)
+            rf = dc.find_ps_refraction(D.ins, idx, nreg)
+            if rf:
+                code = {idx: code, rf[0]: [c.format(v=v, d=rf[1]) for c in REFR_CODE]}
+                hook += ', refraction %s after #%d' % (rf[1], rf[0])
 
     if code:
-        hlsl = D.build(inject_after=idx, inject_code=code)
+        hlsl = D.build(inject_after=code) if isinstance(code, dict) else D.build(inject_after=idx, inject_code=code)
         open(os.path.join(out, 'Shaders', 'replace', '%s_%s.hlsl' % (D.kind, h)), 'w').write(hlsl)
         lst = vs_hashes if D.kind == 'vs' else ps_hashes
         if h not in lst:

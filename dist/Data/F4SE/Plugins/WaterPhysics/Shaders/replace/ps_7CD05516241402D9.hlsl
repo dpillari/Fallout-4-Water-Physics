@@ -92,11 +92,15 @@ void main(float4 in_v0 : SV_POSITION,
   // <<< WaterPhysics
   r0.x = r2.z * 0.0625;
   r0.xy = r2.xy * r0.xx;
+  // >>> WaterPhysics
+  float2 wpRefXY = v1.xy + cb12[35].xy;
+  r0.xy += WP_RefractionOffset(wpRefXY, length(v1.xyz));  // waves bend what is seen through the water
+  // <<< WaterPhysics
   r0.x = v0.x * cb0[0].x + -r0.x;
   r0.y = v0.y * cb0[0].y + r0.y;
-  float4 ri65 = 0;
-  t11.GetDimensions(0x00000000u, ri65.x, ri65.y, ri65.w);
-  r1.zw = ri65.xy;
+  float4 ri69 = 0;
+  t11.GetDimensions(0x00000000u, ri69.x, ri69.y, ri69.w);
+  r1.zw = ri69.xy;
   r0.xy = r0.xy * r1.zw;
   r3.xy = asfloat((int2)r0.xy);
   r3.zw = float2(0.0, 0.0);

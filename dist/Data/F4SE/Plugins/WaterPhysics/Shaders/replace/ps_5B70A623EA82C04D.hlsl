@@ -176,6 +176,10 @@ void main(float4 in_v0 : SV_POSITION,
   r4.xy = ri139.xy;
   r2.z = r2.z * 0.0625;
   r2.xy = r2.xy * r2.zz;
+  // >>> WaterPhysics
+  float2 wpRefXY = v1.xy + cb12[35].xy;
+  r2.xy += WP_RefractionOffset(wpRefXY, length(v1.xyz));  // waves bend what is seen through the water
+  // <<< WaterPhysics
   r2.x = v0.x * cb0[0].x + -r2.x;
   r2.x = r4.x * r2.x;
   r5.x = asfloat((int)r2.x);

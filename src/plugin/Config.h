@@ -46,6 +46,7 @@ namespace wp
 		std::string tessTopology{ "triangle_cw" };  // flip to triangle_ccw if tessellated water vanishes
 		int         gsSubdiv{ 4 };           // geometry-shader split of each tessellated triangle (1 = off, max 4)
 		float       fineGeometryScale{ 1.0f };  // how much the fine ripple layer moves the geometry
+		float       refractionStrength{ 0.03f };  // extra refraction distortion from the waves (screen fraction per unit slope)
 
 		// [Actors] NPCs and creatures pushing the water
 		bool  actorsEnabled{ true };

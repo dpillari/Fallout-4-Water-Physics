@@ -104,6 +104,7 @@ namespace wp
 		if (tessTopology != "triangle_cw" && tessTopology != "triangle_ccw") tessTopology = "triangle_cw";
 		gsSubdiv = std::clamp(ReadI("Tessellation", "GeometrySubdivision", gsSubdiv), 1, 4);
 		fineGeometryScale = ReadF("Rendering", "FineGeometryScale", fineGeometryScale);
+		refractionStrength = ReadF("Rendering", "RefractionStrength", refractionStrength);
 
 		actorsEnabled = ReadB("Actors", "Enabled", actorsEnabled);
 		actorMaxDistance = ReadF("Actors", "MaxDistance", actorMaxDistance);

@@ -20,6 +20,10 @@ VS_CODE = [
     'float wpH = WP_Height(wpRel.xy + cb12[35].xy);  // cb12[35] = PosAdjust (camera world position)',
     'r{r}.z += wpH / (abs(cb2[2].z) > 1e-4 ? cb2[2].z : 1.0);  // world-space lift -> object space',
 ]
+REFR_CODE = [
+    'float2 wpRefXY = v{v}.xy + cb12[35].xy;',
+    '{d} += WP_RefractionOffset(wpRefXY, length(v{v}.xyz));  // waves bend what is seen through the water',
+]
 PS_CODE = [
     'float2 wpWorldXY = v{v}.xy + cb12[35].xy;  // camera-relative position + PosAdjust',
     '{n} = WP_PerturbNormal({n}, wpWorldXY);',
@@ -42,7 +46,15 @@ def generate(path, out_dir):
         if not f:
             return name, None
         idx, nreg = f
-        code = [c.format(v=pos[0]['reg'], n=nreg) for c in PS_CODE]
+        v = pos[0]['reg']
+        hooks = {idx: [c.format(v=v, n=nreg) for c in PS_CODE]}
+        rf = dc.find_ps_refraction(D.ins, idx, nreg)
+        if rf:
+            hooks[rf[0]] = [c.format(v=v, d=rf[1]) for c in REFR_CODE]
+        hlsl = D.build(inject_after=hooks)
+        hlsl = hlsl.replace('from Fallout 4 vanilla water', 'from captured water')
+        open(os.path.join(out_dir, name + '.hlsl'), 'w').write(hlsl)
+        return name, idx
     hlsl = D.build(inject_after=idx, inject_code=code)
     hlsl = hlsl.replace('from Fallout 4 vanilla water', 'from captured water')
     open(os.path.join(out_dir, name + '.hlsl'), 'w').write(hlsl)

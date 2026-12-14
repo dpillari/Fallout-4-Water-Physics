@@ -120,6 +120,7 @@ namespace wp::render
 			d.tess[3] = cfg.tessMaxFactor;
 			d.tess2[0] = static_cast<float>(cfg.gsSubdiv);
 			d.tess2[1] = cfg.fineGeometryScale;
+			d.tess2[2] = cfg.refractionStrength;
 			if (g_sim2) {
 				d.grid2[0] = g_sim2->OriginX();
 				d.grid2[1] = g_sim2->OriginY();

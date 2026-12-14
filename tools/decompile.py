@@ -366,6 +366,12 @@ class Decompiler:
 
     # ---- whole shader
     def build(self, inject_after=None, inject_code=None, extra_header=''):
+        # inject_after: instruction index (with inject_code), or {index: [lines]} for several hooks
+        if isinstance(inject_after, dict):
+            injections = inject_after
+        else:
+            injections = {inject_after: inject_code} if inject_after is not None else {}
+        inject_code = [l for v in injections.values() for l in v]
         self.collect()
         h = ['// Auto-generated from Fallout 4 vanilla water %s (Shaders011.fxp) by WaterPhysics tools.' % self.kind.upper(),
              '// Instruction-for-instruction translation; WaterPhysics code marked with >>> WaterPhysics.',
@@ -411,9 +417,9 @@ class Decompiler:
         idx = 0
         for k, ins in enumerate(self.ins):
             self.translate(ins)
-            if inject_after is not None and k == inject_after:
+            if k in injections:
                 self.emit('// >>> WaterPhysics')
-                for line in inject_code:
+                for line in injections[k]:
                     self.emit(line)
                 self.emit('// <<< WaterPhysics')
             idx += 1
@@ -490,6 +496,25 @@ def find_ps_normal(ins, view_input=1, normal_textures=(2, 4, 5, 6)):
                 return k + 2, 'r%d.%s' % (nreg, ''.join(XYZW[c] for c in ncomps))
             if _writes(i, nreg, ncomps) and not (vn and j < k + 3):
                 break
+    return None
+
+
+def find_ps_refraction(ins, after, normal):
+    """Refraction offset: `mul a, n.z, l(0.0625)` then `mul d.xy, n.xy, a` (n = final normal
+    register). Returns (index of the second mul, 'rD.ab') or None."""
+    nreg = int(normal[1:normal.index('.')])
+    reads = lambda i, r: any(o.tname == 'r' and o.indices and o.indices[0][0] == r for o in i.operands[1:])
+    for k in range(after + 1, len(ins) - 1):
+        i = ins[k]
+        if i.name != 'mul' or not reads(i, nreg):
+            continue
+        if not any(o.type == 4 and abs(f32(o.imm[0]) - 0.0625) < 1e-6 for o in i.operands[1:]):
+            continue
+        for j in range(k + 1, min(k + 4, len(ins))):
+            m = ins[j]
+            d = m.operands[0] if m.operands else None
+            if m.name == 'mul' and d is not None and d.tname == 'r' and len(dst_comps(d)) == 2 and reads(m, nreg):
+                return j, 'r%d.%s' % (d.indices[0][0], ''.join(XYZW[c] for c in dst_comps(d)))
     return None
 
 
