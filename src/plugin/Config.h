@@ -36,7 +36,7 @@ namespace wp
 			return c;
 		}();
 
-		float       splashStrength{ 2.5f };  // impulse per unit of vertical speed when crossing the surface
+		float       splashStrength{ 0.05f };  // impulse per unit of vertical speed when crossing the surface
 
 		// [Tessellation]
 		bool        tessEnabled{ true };

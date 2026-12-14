@@ -188,9 +188,12 @@ namespace wp::render
 					const float R = coarseR(cfg.playerRadius);
 					const bool  crossing = (c.z - R) < waterZ && (c.z + R) > waterZ;
 					if (crossing && std::fabs(vz) > 0.5f && std::fabs(vz) < 200.0f) {
-						const float strength = std::clamp(vz * cfg.splashStrength, -40.0f, 40.0f);
-						g_sim2->AddImpulse(c.x, c.y, R * 2.0f, strength);
-						g_sim->AddImpulse(c.x, c.y, cfg.playerRadius * 1.5f, std::clamp(vz * 0.5f, -6.0f, 6.0f));
+						// Wide, capped push: a narrow strong impulse makes a sharp spike.
+						// Measured offline: +-0.35 over a few steps gives a ~40 cm trough with
+						// slope ~0.3; the slow coarse layer amplifies velocity pushes a lot.
+						const float strength = std::clamp(vz * cfg.splashStrength, -0.35f, 0.35f);
+						g_sim2->AddImpulse(c.x, c.y, R * 3.5f, strength);
+						g_sim->AddImpulse(c.x, c.y, cfg.playerRadius * 1.5f, std::clamp(vz * 0.3f, -2.0f, 2.0f));
 					}
 				}
 				g_lastPlayer = c;
