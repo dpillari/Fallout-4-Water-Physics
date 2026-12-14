@@ -34,6 +34,7 @@ namespace wp
 		float maxHeight{ 60.0f };    // clamp, game units (~0.85 m)
 		int   spongeWidth{ 12 };     // edge cells that absorb waves (no reflections off grid edge)
 		float smoothing{ 0.03f };    // light diffusion; removes grid-scale checkerboard noise (0 = off)
+		float displacementSoftness{ 0.0f };  // blur radius as a fraction of the body radius (2-pass box); 0 = sharp
 		float restore{ 0.998f };     // per-step pull of height back to the flat plane; stops the
 		                             // average level drifting after uneven splashes (1 = off)
 	};
@@ -55,7 +56,8 @@ namespace wp
 		// Displace water for a sphere that moved from a_old to a_new.
 		// a_waterZ is the flat water plane height in world units.
 		// Pass a_old == a_new on first sighting (no displacement).
-		void MoveSphere(const Vec3& a_old, const Vec3& a_new, float a_radius, float a_waterZ);
+		// a_scale multiplies this body's displacement (e.g. to tame very large creatures).
+		void MoveSphere(const Vec3& a_old, const Vec3& a_new, float a_radius, float a_waterZ, float a_scale = 1.0f);
 
 		// Gaussian push on velocity (projectile hits, explosions). Negative = push down.
 		void AddImpulse(float a_worldX, float a_worldY, float a_radius, float a_strength);
@@ -80,6 +82,8 @@ namespace wp
 		int   Idx(int a_x, int a_y) const { return a_y * _s.gridSize + a_x; }
 		float At(const std::vector<float>& a_buf, int a_x, int a_y) const;
 		static float ColumnBelowWater(float a_dist2, float a_r, float a_cz, float a_waterZ);
+		float        SoftClamp(float a_h) const;
+		std::vector<float> _disp;  // displacement scratch for blurring
 
 		SimSettings        _s;
 		std::vector<float> _h, _v, _scratch;

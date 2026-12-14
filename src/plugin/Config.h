@@ -28,10 +28,11 @@ namespace wp
 			c.cellSize = 24.0f;
 			c.stiffness = 0.045f;
 			c.damping = 0.998f;
-			c.displacementScale = 0.7f;
-			c.smoothing = 0.005f;
+			c.displacementScale = 0.8f;
+			c.displacementSoftness = 0.7f;
+			c.smoothing = 0.03f;
 			c.spongeWidth = 10;
-			c.maxHeight = 80.0f;
+			c.maxHeight = 50.0f;
 			return c;
 		}();
 
@@ -45,7 +46,7 @@ namespace wp
 		float       tessMaxFactor{ 64.0f };
 		std::string tessTopology{ "triangle_cw" };  // flip to triangle_ccw if tessellated water vanishes
 		int         gsSubdiv{ 4 };           // geometry-shader split of each tessellated triangle (1 = off, max 4)
-		float       fineGeometryScale{ 1.0f };  // how much the fine ripple layer moves the geometry
+		float       fineGeometryScale{ 0.15f };  // how much the fine ripple layer moves the geometry
 		float       refractionStrength{ 0.03f };  // extra refraction distortion from the waves (screen fraction per unit slope)
 
 		// [Actors] NPCs and creatures pushing the water
@@ -53,6 +54,7 @@ namespace wp
 		float actorMaxDistance{ 4000.0f };   // only actors this close to the player
 		float actorMinRadius{ 15.0f };
 		float actorMaxRadius{ 150.0f };
+		float bodyReferenceRadius{ 45.0f };  // bodies wider than this displace less per unit volume
 
 		// [Rendering]
 		bool  injectEnabled{ true };

@@ -167,6 +167,8 @@ namespace wp::render
 			// Coarse layer: bodies at least one cell wide so they can't slip between cell
 			// centres; its DisplacementScale compensates for the extra volume.
 			auto coarseR = [&](float r) { return g_sim2 ? std::max(r, g_sim2->Settings().cellSize) : r; };
+			// Large bodies displace much more volume (~r^3) than looks right; scale them down.
+			auto bodyScale = [&](float r) { return r > cfg.bodyReferenceRadius ? std::pow(cfg.bodyReferenceRadius / r, 1.5f) : 1.0f; };
 
 			Vec3 p;
 			if (game::GetPlayerPosition(p)) {
@@ -196,8 +198,8 @@ namespace wp::render
 			}
 
 			for (const auto& m : game::DrainSphereMoves()) {
-				g_sim->MoveSphere(m.from, m.to, m.radius, m.waterZ);
-				if (g_sim2) g_sim2->MoveSphere(m.from, m.to, coarseR(m.radius), m.waterZ);
+				g_sim->MoveSphere(m.from, m.to, m.radius, m.waterZ, bodyScale(m.radius));
+				if (g_sim2) g_sim2->MoveSphere(m.from, m.to, coarseR(m.radius), m.waterZ, bodyScale(m.radius));
 			}
 			for (const auto& i : game::DrainImpulses()) g_sim->AddImpulse(i.x, i.y, i.radius, i.strength);
 

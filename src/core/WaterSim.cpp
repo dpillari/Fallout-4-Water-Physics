@@ -15,6 +15,7 @@ namespace wp
 		_v.assign(n, 0.0f);
 		_scratch.assign(n, 0.0f);
 		_sponge.assign(n, 1.0f);
+		_disp.assign(n, 0.0f);
 
 		// Edge sponge: velocity damping ramps up toward the border so waves
 		// fade out instead of bouncing off the edge of the simulated area.
@@ -119,8 +120,22 @@ namespace wp
 				h = 0.0f;
 				_v[i] = 0.0f;
 			}
-			_h[i] = std::clamp(h, -_s.maxHeight, _s.maxHeight);
+			_h[i] = SoftClamp(h);
 		}
+	}
+
+	// Smooth limit: ~linear for small heights, approaches maxHeight without a hard
+	// edge (a hard clamp creates flat plateaus with cliff-like borders).
+	float WaterSim::SoftClamp(float a_h) const
+	{
+		// Exactly linear up to 70% of maxHeight (so normal waves keep their volume),
+		// then a smooth knee that approaches maxHeight.
+		const float m = _s.maxHeight;
+		if (m <= 0.0f) return a_h;
+		const float knee = 0.7f * m, room = m - knee;
+		const float a = std::fabs(a_h);
+		if (a <= knee) return a_h;
+		return std::copysign(knee + room * std::tanh((a - knee) / room), a_h);
 	}
 
 	// Length of the vertical column through a sphere (at horizontal distance^2
@@ -135,7 +150,7 @@ namespace wp
 		return std::max(0.0f, top - bottom);
 	}
 
-	void WaterSim::MoveSphere(const Vec3& a_old, const Vec3& a_new, float a_radius, float a_waterZ)
+	void WaterSim::MoveSphere(const Vec3& a_old, const Vec3& a_new, float a_radius, float a_waterZ, float a_scale)
 	{
 		if (a_radius <= 0.0f || !_placed) return;
 
@@ -150,6 +165,14 @@ namespace wp
 		const int y1 = std::min(_s.gridSize - 1, static_cast<int>(std::floor((maxY - _originY) / _s.cellSize)));
 		if (x0 > x1 || y0 > y1) return;
 
+		const int b = _s.displacementSoftness > 0.0f
+		                  ? std::clamp(static_cast<int>(std::lround(a_radius * _s.displacementSoftness / _s.cellSize)), 1, 8)
+		                  : 0;
+		const int bx0 = std::max(0, x0 - 2 * b), bx1 = std::min(_s.gridSize - 1, x1 + 2 * b);
+		const int by0 = std::max(0, y0 - 2 * b), by1 = std::min(_s.gridSize - 1, y1 + 2 * b);
+		for (int y = by0; y <= by1; ++y)
+			for (int x = bx0; x <= bx1; ++x) _disp[Idx(x, y)] = 0.0f;
+
 		for (int y = y0; y <= y1; ++y) {
 			const float wy = _originY + (y + 0.5f) * _s.cellSize;
 			for (int x = x0; x <= x1; ++x) {
@@ -159,11 +182,36 @@ namespace wp
 				const float dNew = (wx - a_new.x) * (wx - a_new.x) + (wy - a_new.y) * (wy - a_new.y);
 
 				// Water returns where the body left, and is pushed away where it arrived.
-				const float delta = ColumnBelowWater(dOld, a_radius, a_old.z, a_waterZ) -
-				                    ColumnBelowWater(dNew, a_radius, a_new.z, a_waterZ);
-				if (delta != 0.0f) {
+				_disp[Idx(x, y)] = (ColumnBelowWater(dOld, a_radius, a_old.z, a_waterZ) -
+				                    ColumnBelowWater(dNew, a_radius, a_new.z, a_waterZ)) * _s.displacementScale * a_scale;
+			}
+		}
+
+		// Spread the displacement (volume-preserving box blur, separable, 2 passes) so
+		// bodies make smooth mounds/troughs instead of sharp columns.
+		for (int pass = 0; pass < 2 && b > 0; ++pass) {
+			for (int horiz = 0; horiz < 2; ++horiz) {
+				for (int y = by0; y <= by1; ++y) {
+					for (int x = bx0; x <= bx1; ++x) {
+						float sum = 0.0f;
+						for (int k = -b; k <= b; ++k) {
+							const int xx = horiz ? x + k : x, yy = horiz ? y : y + k;
+							if (xx >= bx0 && xx <= bx1 && yy >= by0 && yy <= by1) sum += _disp[Idx(xx, yy)];
+						}
+						_scratch[Idx(x, y)] = sum / static_cast<float>(2 * b + 1);
+					}
+				}
+				for (int y = by0; y <= by1; ++y)
+					for (int x = bx0; x <= bx1; ++x) _disp[Idx(x, y)] = _scratch[Idx(x, y)];
+			}
+		}
+
+		for (int y = by0; y <= by1; ++y) {
+			for (int x = bx0; x <= bx1; ++x) {
+				const float d = _disp[Idx(x, y)];
+				if (d != 0.0f) {
 					float& h = _h[Idx(x, y)];
-					h = std::clamp(h + delta * _s.displacementScale, -_s.maxHeight, _s.maxHeight);
+					h = SoftClamp(h + d);
 				}
 			}
 		}

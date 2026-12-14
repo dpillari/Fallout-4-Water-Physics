@@ -93,6 +93,8 @@ namespace wp
 		coarse.displacementScale = ReadF("CoarseWaves", "DisplacementScale", coarse.displacementScale);
 		coarse.maxHeight = ReadF("CoarseWaves", "MaxHeight", coarse.maxHeight);
 		coarse.smoothing = ReadF("CoarseWaves", "Smoothing", coarse.smoothing);
+		coarse.displacementSoftness = ReadF("CoarseWaves", "Softness", coarse.displacementSoftness);
+		sim.displacementSoftness = ReadF("Simulation", "Softness", 0.7f);
 		splashStrength = ReadF("CoarseWaves", "SplashStrength", splashStrength);
 
 		tessEnabled = ReadB("Tessellation", "Enabled", tessEnabled);
@@ -110,6 +112,7 @@ namespace wp
 		actorMaxDistance = ReadF("Actors", "MaxDistance", actorMaxDistance);
 		actorMinRadius = ReadF("Actors", "MinRadius", actorMinRadius);
 		actorMaxRadius = ReadF("Actors", "MaxRadius", actorMaxRadius);
+		bodyReferenceRadius = ReadF("Actors", "BodyReferenceRadius", bodyReferenceRadius);
 
 		injectEnabled = ReadB("Rendering", "Inject", injectEnabled);
 		srvSlot = ReadI("Rendering", "HeightTextureSlot", srvSlot);

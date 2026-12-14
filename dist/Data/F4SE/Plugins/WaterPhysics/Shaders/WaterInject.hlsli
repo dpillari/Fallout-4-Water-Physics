@@ -48,11 +48,22 @@ float WP_SampleGrid(Texture2D<float> tex, float4 grid, float2 worldXY)
 float WP_HeightFine(float2 worldXY)   { return WP_SampleGrid(wpHeight, wpGrid, worldXY); }
 float WP_HeightCoarse(float2 worldXY) { return wpWater.y > 0.0 ? WP_SampleGrid(wpHeight2, wpGrid2, worldXY) : 0.0; }
 
+// Slightly blurred coarse height for geometry (5 taps, half a cell apart) so the
+// surface between grid cells is smooth rather than faceted.
+float WP_HeightCoarseSmooth(float2 worldXY)
+{
+	if (wpWater.y <= 0.0) return 0.0;
+	float e = 0.5 * wpGrid2.z;
+	return 0.4 * WP_SampleGrid(wpHeight2, wpGrid2, worldXY) +
+	       0.15 * (WP_SampleGrid(wpHeight2, wpGrid2, worldXY + float2(e, 0)) + WP_SampleGrid(wpHeight2, wpGrid2, worldXY - float2(e, 0)) +
+	               WP_SampleGrid(wpHeight2, wpGrid2, worldXY + float2(0, e)) + WP_SampleGrid(wpHeight2, wpGrid2, worldXY - float2(0, e)));
+}
+
 // Geometry displacement (world units) used by the vertex / domain / geometry shaders:
 // coarse waves plus (optionally) the fine ripples, now that the mesh is dense enough.
 float WP_Height(float2 worldXY)
 {
-	return (WP_HeightCoarse(worldXY) + WP_HeightFine(worldXY) * wpTess2.y) * wpParams.x * wpParams.w;
+	return (WP_HeightCoarseSmooth(worldXY) + WP_HeightFine(worldXY) * wpTess2.y) * wpParams.x * wpParams.w;
 }
 
 // Surface slope (dh/dx, dh/dy) of both layers: coarse at its true slope so lighting
