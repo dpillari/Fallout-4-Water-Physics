@@ -518,6 +518,28 @@ def find_ps_refraction(ins, after, normal):
     return None
 
 
+def find_ps_output(ins):
+    """Index of the last instruction writing o0.xyz (the final colour)."""
+    last = None
+    for k, i in enumerate(ins):
+        if i.operands and not i.name.startswith('dcl') and i.operands[0].tname == 'o' and \
+                i.operands[0].indices and i.operands[0].indices[0][0] == 0 and \
+                set(dst_comps(i.operands[0])) >= {0, 1, 2}:
+            last = k
+    return last
+
+
+def find_ps_view_input(ins):
+    """The input register normalized as `dp3 a, -vK.xyz, -vK.xyz` for the sun highlight."""
+    found = None
+    for i in ins:
+        if i.name == 'dp3' and len(i.operands) == 3:
+            a, b = i.operands[1], i.operands[2]
+            if a.tname == 'v' and b.tname == 'v' and a.neg and b.neg and a.indices[0][0] == b.indices[0][0]:
+                found = a.indices[0][0]
+    return found
+
+
 def find_vs_position(ins):
     """Find `mov rA.xyz, v0.xyz` ... `mov rA.w, l(1.0)`; returns (index of the w mov, reg A)."""
     reg = None

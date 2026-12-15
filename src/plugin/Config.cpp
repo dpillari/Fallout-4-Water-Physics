@@ -108,6 +108,25 @@ namespace wp
 		fineGeometryScale = ReadF("Rendering", "FineGeometryScale", fineGeometryScale);
 		refractionStrength = ReadF("Rendering", "RefractionStrength", refractionStrength);
 
+		swellHeight = ReadF("Swell", "Height", swellHeight);
+		swellMinWavelength = ReadF("Swell", "ShortestWavelength", swellMinWavelength);
+		swellMaxWavelength = ReadF("Swell", "LongestWavelength", swellMaxWavelength);
+		windAngle = ReadF("Swell", "WindAngle", windAngle);
+		swellSpeed = ReadF("Swell", "Speed", swellSpeed);
+		swellSharpness = ReadF("Swell", "CrestSharpness", swellSharpness);
+		swellSpread = ReadF("Swell", "DirectionSpread", swellSpread);
+
+		glitterStrength = ReadF("Look", "GlitterStrength", glitterStrength);
+		glitterSharpness = ReadF("Look", "GlitterSharpness", glitterSharpness);
+		subsurfaceStrength = ReadF("Look", "SubsurfaceStrength", subsurfaceStrength);
+		{
+			std::stringstream ss(ReadStr("Look", "SubsurfaceColor", ""));
+			std::string tok;
+			for (int i = 0; i < 3 && std::getline(ss, tok, ','); ++i) {
+				try { subsurfaceColor[i] = std::stof(tok); } catch (...) {}
+			}
+		}
+
 		actorsEnabled = ReadB("Actors", "Enabled", actorsEnabled);
 		actorMaxDistance = ReadF("Actors", "MaxDistance", actorMaxDistance);
 		actorMinRadius = ReadF("Actors", "MinRadius", actorMinRadius);

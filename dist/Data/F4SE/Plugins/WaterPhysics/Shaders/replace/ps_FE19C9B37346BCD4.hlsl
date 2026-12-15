@@ -43,6 +43,7 @@ void main(float4 in_v0 : SV_POSITION,
   // >>> WaterPhysics
   float2 wpWorldXY = v1.xy + cb12[35].xy;  // camera-relative position + camera position
   r0.xyz = WP_PerturbNormal(r0.xyz, wpWorldXY);
+  wpN = r0.xyz; wpXY = wpWorldXY; wpHaveN = true;
   // <<< WaterPhysics
   r0.w = 1.0;
   r1.x = dot(cb12[0].xyzw, r0.xyzw);
@@ -135,6 +136,9 @@ void main(float4 in_v0 : SV_POSITION,
   r0.w = r0.w * r1.y;
   r0.w = r1.x * r0.w;
   o0.xyz = r0.www * r2.xyz + r0.xyz;
+  // >>> WaterPhysics
+  o0.xyz += WP_SunEffects(normalize(-v4.xyz), cb12[0], cb12[1], cb12[2], cb0[2], cb0[3]);  // glitter + light through waves
+  // <<< WaterPhysics
   o0.w = 0.0;
   out_o0 = o0;
   return;

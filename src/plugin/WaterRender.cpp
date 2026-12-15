@@ -35,7 +35,11 @@ namespace wp::render
 			float water[4];   // waterZ, coarseEnabled, 0, 0
 			float tess[4];    // spacing, near, far, maxFactor
 			float grid2[4];   // coarse layer: originX, originY, cellSize, gridSize
-			float tess2[4];   // gsSubdiv, fineGeometryScale, 0, 0
+			float tess2[4];   // gsSubdiv, fineGeometryScale, refractionStrength, 0
+			float swell[4];   // height, shortest wavelength, longest wavelength, wind angle (rad)
+			float swell2[4];  // speed, crest sharpness, direction spread (rad), 0
+			float look[4];    // glitter strength, glitter sharpness, subsurface strength, 0
+			float sss[4];     // subsurface colour rgb, 0
 		};
 
 		ID3D11Device*                    g_dev{};
@@ -121,6 +125,20 @@ namespace wp::render
 			d.tess2[0] = static_cast<float>(cfg.gsSubdiv);
 			d.tess2[1] = cfg.fineGeometryScale;
 			d.tess2[2] = cfg.refractionStrength;
+			constexpr float kDeg = 0.01745329f;
+			d.swell[0] = cfg.swellHeight;
+			d.swell[1] = cfg.swellMinWavelength;
+			d.swell[2] = std::max(cfg.swellMaxWavelength, cfg.swellMinWavelength);
+			d.swell[3] = cfg.windAngle * kDeg;
+			d.swell2[0] = cfg.swellSpeed;
+			d.swell2[1] = cfg.swellSharpness;
+			d.swell2[2] = cfg.swellSpread * kDeg;
+			d.look[0] = cfg.glitterStrength;
+			d.look[1] = cfg.glitterSharpness;
+			d.look[2] = cfg.subsurfaceStrength;
+			d.sss[0] = cfg.subsurfaceColor[0];
+			d.sss[1] = cfg.subsurfaceColor[1];
+			d.sss[2] = cfg.subsurfaceColor[2];
 			if (g_sim2) {
 				d.grid2[0] = g_sim2->OriginX();
 				d.grid2[1] = g_sim2->OriginY();

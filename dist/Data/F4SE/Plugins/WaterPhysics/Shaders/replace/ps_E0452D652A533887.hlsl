@@ -94,6 +94,7 @@ void main(float4 in_v0 : SV_POSITION,
   // >>> WaterPhysics
   float2 wpWorldXY = v1.xy + cb12[35].xy;  // camera-relative position + camera position
   r2.xyz = WP_PerturbNormal(r2.xyz, wpWorldXY);
+  wpN = r2.xyz; wpXY = wpWorldXY; wpHaveN = true;
   // <<< WaterPhysics
   r0.y = r2.z * 0.0625;
   r0.yz = r2.xy * r0.yy;
@@ -103,9 +104,9 @@ void main(float4 in_v0 : SV_POSITION,
   // <<< WaterPhysics
   r0.y = v0.x * cb0[0].x + -r0.y;
   r0.z = v0.y * cb0[0].y + r0.z;
-  float4 ri77 = 0;
-  t11.GetDimensions(0x00000000u, ri77.x, ri77.y, ri77.w);
-  r1.xz = ri77.xy;
+  float4 ri78 = 0;
+  t11.GetDimensions(0x00000000u, ri78.x, ri78.y, ri78.w);
+  r1.xz = ri78.xy;
   r0.yz = r0.yz * r1.xz;
   r3.xy = asfloat((int2)r0.yz);
   r3.zw = float2(0.0, 0.0);
@@ -225,6 +226,9 @@ void main(float4 in_v0 : SV_POSITION,
   r1.x = r1.x * r1.y;
   r0.w = r0.w * r1.x;
   o0.xyz = r0.www * r2.xyz + r0.xyz;
+  // >>> WaterPhysics
+  o0.xyz += WP_SunEffects(normalize(-v7.xyz), cb12[0], cb12[1], cb12[2], cb0[2], cb0[3]);  // glitter + light through waves
+  // <<< WaterPhysics
   o0.w = 0.0;
   out_o0 = o0;
   return;

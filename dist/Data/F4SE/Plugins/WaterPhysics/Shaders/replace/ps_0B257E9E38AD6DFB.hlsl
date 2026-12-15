@@ -85,6 +85,7 @@ void main(float4 in_v0 : SV_POSITION,
   // >>> WaterPhysics
   float2 wpWorldXY = v1.xy + cb12[35].xy;  // camera-relative position + camera position
   r0.xyz = WP_PerturbNormal(r0.xyz, wpWorldXY);
+  wpN = r0.xyz; wpXY = wpWorldXY; wpHaveN = true;
   // <<< WaterPhysics
   r0.w = r0.z * 0.0625;
   r1.xy = r0.xy * r0.ww;
@@ -94,9 +95,9 @@ void main(float4 in_v0 : SV_POSITION,
   // <<< WaterPhysics
   r0.w = v0.x * cb0[0].x + -r1.x;
   r1.x = v0.y * cb0[0].y + r1.y;
-  float4 ri66 = 0;
-  t11.GetDimensions(0x00000000u, ri66.x, ri66.y, ri66.w);
-  r1.yz = ri66.xy;
+  float4 ri67 = 0;
+  t11.GetDimensions(0x00000000u, ri67.x, ri67.y, ri67.w);
+  r1.yz = ri67.xy;
   r0.w = r0.w * r1.y;
   r1.x = r1.z * r1.x;
   r1.y = asfloat((int)r1.x);

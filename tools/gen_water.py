@@ -58,6 +58,9 @@ REFR_CODE = [
     'float2 wpRefXY = v{v}.xy + cb12[35].xy;',
     '{d} += WP_RefractionOffset(wpRefXY, length(v{v}.xyz));  // waves bend what is seen through the water',
 ]
+END_CODE = [
+    'o0.xyz += WP_SunEffects(normalize(-v{k}.xyz), cb12[0], cb12[1], cb12[2], cb0[2], cb0[3]);  // glitter + light through waves',
+]
 
 fxp, out = sys.argv[1], sys.argv[2]
 data = open(fxp, 'rb').read()
@@ -98,12 +101,19 @@ for k, r in enumerate(water):
             code = [
                 'float2 wpWorldXY = v%d.xy + cb12[35].xy;  // camera-relative position + camera position' % v,
                 '%s = WP_PerturbNormal(%s, wpWorldXY);' % (nreg, nreg),
+                'wpN = %s; wpXY = wpWorldXY; wpHaveN = true;' % nreg,
             ]
             hook = 'perturb %s after #%d' % (nreg, idx)
             rf = dc.find_ps_refraction(D.ins, idx, nreg)
+            hooks = {idx: code}
             if rf:
-                code = {idx: code, rf[0]: [c.format(v=v, d=rf[1]) for c in REFR_CODE]}
+                hooks[rf[0]] = [c.format(v=v, d=rf[1]) for c in REFR_CODE]
                 hook += ', refraction %s after #%d' % (rf[1], rf[0])
+            oi, vk = dc.find_ps_output(D.ins), dc.find_ps_view_input(D.ins)
+            if oi is not None and vk is not None and D.cbs.get(0, 0) >= 4 and D.cbs.get(12, 0) >= 3:
+                hooks[oi] = [c.format(k=vk) for c in END_CODE]
+                hook += ', sun effects after #%d' % oi
+            code = hooks
 
     if code:
         hlsl = D.build(inject_after=code) if isinstance(code, dict) else D.build(inject_after=idx, inject_code=code)

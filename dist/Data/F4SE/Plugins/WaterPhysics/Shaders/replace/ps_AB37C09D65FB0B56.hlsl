@@ -167,6 +167,7 @@ void main(float4 in_v0 : SV_POSITION,
   // >>> WaterPhysics
   float2 wpWorldXY = v1.xy + cb12[35].xy;  // camera-relative position + PosAdjust
   r2.xyz = WP_PerturbNormal(r2.xyz, wpWorldXY);
+  wpN = r2.xyz; wpXY = wpWorldXY; wpHaveN = true;
   // <<< WaterPhysics
   r3.x = saturate(dot(-r0.xyz, r2.xyz));
   r3.x = -r3.x + 1.0;
@@ -186,21 +187,21 @@ void main(float4 in_v0 : SV_POSITION,
   r4.w = saturate(r3.w * 1.89999998 + 0.349999994);
   r5.xyz = -r4.xyz + cb1[5].xyz;
   r4.xyz = r4.www * r5.xyz + r4.xyz;
-  uint4 ri142 = 0;
-  t30.GetDimensions(0x00000000u, ri142.x, ri142.y, ri142.w);
-  r4.w = asfloat(ri142.x);
-  uint4 ri145 = 0;
-  t31.GetDimensions(0x00000000u, ri145.x, ri145.y, ri145.w);
-  r5.x = asfloat(ri145.x);
+  uint4 ri143 = 0;
+  t30.GetDimensions(0x00000000u, ri143.x, ri143.y, ri143.w);
+  r4.w = asfloat(ri143.x);
+  uint4 ri146 = 0;
+  t31.GetDimensions(0x00000000u, ri146.x, ri146.y, ri146.w);
+  r5.x = asfloat(ri146.x);
   r5.y = asfloat(-(int)(asint(cb7[2].x) != 0));
   r4.w = asfloat(-(int)(asint(r4.w) != 0));
   r4.w = asfloat(asuint(r4.w) & asuint(r5.y));
   r5.x = asfloat(-(int)(asint(r5.x) != 0));
   r4.w = asfloat(asuint(r4.w) & asuint(r5.x));
   if (asuint(r4.w) != 0) {
-    uint4 ri154 = 0;
-    t32.GetDimensions(0x00000000u, ri154.x, ri154.y, ri154.w);
-    r4.w = asfloat(ri154.x);
+    uint4 ri155 = 0;
+    t32.GetDimensions(0x00000000u, ri155.x, ri155.y, ri155.w);
+    r4.w = asfloat(ri155.x);
     if (asuint(r4.w) != 0) {
       r4.xyz = t32.SampleLevel(s3, r3.yzw, 0.0).xyz;
     }
@@ -279,9 +280,9 @@ void main(float4 in_v0 : SV_POSITION,
   }
   r3.yzw = r0.xyz + -cb1[2].xyz;
   r3.yzw = cb1[2].www * r3.yzw + cb1[2].xyz;
-  float4 ri235 = 0;
-  t11.GetDimensions(0x00000000u, ri235.x, ri235.y, ri235.w);
-  r4.xy = ri235.xy;
+  float4 ri236 = 0;
+  t11.GetDimensions(0x00000000u, ri236.x, ri236.y, ri236.w);
+  r4.xy = ri236.xy;
   r4.z = r2.z * 0.0625;
   r4.zw = r2.xy * r4.zz;
   // >>> WaterPhysics
@@ -573,6 +574,9 @@ void main(float4 in_v0 : SV_POSITION,
   r0.xyz = r1.zzz * r1.xyw + r0.xyz;
   r1.xyz = -r0.xyz + r5.xyz;
   o0.xyz = r4.www * r1.xyz + r0.xyz;
+  // >>> WaterPhysics
+  o0.xyz += WP_SunEffects(normalize(-v7.xyz), cb12[0], cb12[1], cb12[2], cb0[2], cb0[3]);  // glitter + light through waves
+  // <<< WaterPhysics
   o0.w = 0.0;
   out_o0 = o0;
   return;

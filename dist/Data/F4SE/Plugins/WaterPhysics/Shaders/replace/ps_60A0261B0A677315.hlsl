@@ -78,6 +78,7 @@ void main(float4 in_v0 : SV_POSITION,
   // >>> WaterPhysics
   float2 wpWorldXY = v1.xy + cb12[35].xy;  // camera-relative position + camera position
   r1.xyz = WP_PerturbNormal(r1.xyz, wpWorldXY);
+  wpN = r1.xyz; wpXY = wpWorldXY; wpHaveN = true;
   // <<< WaterPhysics
   r0.w = saturate(dot(-r0.xyz, r1.xyz));
   r0.w = -r0.w + 1.0;
