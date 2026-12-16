@@ -32,7 +32,7 @@ namespace wp
 			c.displacementSoftness = 1.2f;
 			c.smoothing = 0.04f;
 			c.spongeWidth = 10;
-			c.maxHeight = 70.0f;
+			c.maxHeight = 120.0f;
 			return c;
 		}();
 
@@ -63,6 +63,17 @@ namespace wp
 		float glitterSharpness{ 2500.0f };
 		float subsurfaceStrength{ 1.2f };
 		float subsurfaceColor[3]{ 0.10f, 0.55f, 0.45f };
+
+		// [Splashes] bullets and explosions hitting water
+		bool  splashesEnabled{ true };
+		float bulletSplash{ 1.0f };
+		float explosionSplash{ 1.0f };
+
+		// [Look] depth colour
+		float depthColorStrength{ 0.8f };
+		float depthScale{ 150.0f };  // units of water for ~63% of the way to the deep tint
+		float shallowTint[3]{ 0.90f, 1.08f, 0.98f };
+		float deepTint[3]{ 0.30f, 0.55f, 0.70f };
 
 		// [Actors] NPCs and creatures pushing the water
 		bool  actorsEnabled{ true };

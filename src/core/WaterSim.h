@@ -62,6 +62,11 @@ namespace wp
 		// Gaussian push on velocity (projectile hits, explosions). Negative = push down.
 		void AddImpulse(float a_worldX, float a_worldY, float a_radius, float a_strength);
 
+		// Explosion-style crater: a volume-neutral "Mexican hat" height change (deep centre,
+		// raised rim) that the wave equation turns into rings travelling outward.
+		// a_radius = crater radius (centre to rim crest), a_depth = centre depth (units).
+		void AddCrater(float a_worldX, float a_worldY, float a_radius, float a_depth);
+
 		// Bilinear height offset at a world position (0 outside the grid).
 		float SampleHeight(float a_worldX, float a_worldY) const;
 

@@ -540,6 +540,25 @@ def find_ps_view_input(ins):
     return found
 
 
+def find_ps_scene_distance(ins, depth_texture=7):
+    """Camera->scene distance behind the water: the first `sqrt` after the depth texture
+    (t7) is sampled and the view-space position rebuilt. Returns (index, 'rX.c') or None."""
+    start = None
+    for k, i in enumerate(ins):
+        if i.name.startswith('sample') and len(i.operands) > 2 and i.operands[2].indices and \
+                i.operands[2].indices[0][0] == depth_texture:
+            start = k
+            break
+    if start is None:
+        return None
+    for k in range(start + 1, min(start + 45, len(ins))):
+        i = ins[k]
+        if i.name == 'sqrt' and i.operands[0].tname == 'r' and len(dst_comps(i.operands[0])) == 1:
+            d = i.operands[0]
+            return k, 'r%d.%s' % (d.indices[0][0], XYZW[dst_comps(d)[0]])
+    return None
+
+
 def find_vs_position(ins):
     """Find `mov rA.xyz, v0.xyz` ... `mov rA.w, l(1.0)`; returns (index of the w mov, reg A)."""
     reg = None

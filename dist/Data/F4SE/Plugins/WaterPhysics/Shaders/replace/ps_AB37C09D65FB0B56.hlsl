@@ -87,6 +87,9 @@ void main(float4 in_v0 : SV_POSITION,
   r2.xyz = r3.xyz / r1.zzz;
   r1.z = dot(r2.xyz, r2.xyz);
   r1.z = sqrt(r1.z);
+  // >>> WaterPhysics
+  wpSceneDist = r1.z; wpHaveDepth = true;  // camera -> scene behind the water
+  // <<< WaterPhysics
   r2.xyz = -r0.xyz * r1.zzz;
   r1.z = dot(r2.xyz, cb2[4].xyz);
   r1.w = dot(r2.xyz, r2.xyz);
@@ -187,21 +190,21 @@ void main(float4 in_v0 : SV_POSITION,
   r4.w = saturate(r3.w * 1.89999998 + 0.349999994);
   r5.xyz = -r4.xyz + cb1[5].xyz;
   r4.xyz = r4.www * r5.xyz + r4.xyz;
-  uint4 ri143 = 0;
-  t30.GetDimensions(0x00000000u, ri143.x, ri143.y, ri143.w);
-  r4.w = asfloat(ri143.x);
   uint4 ri146 = 0;
-  t31.GetDimensions(0x00000000u, ri146.x, ri146.y, ri146.w);
-  r5.x = asfloat(ri146.x);
+  t30.GetDimensions(0x00000000u, ri146.x, ri146.y, ri146.w);
+  r4.w = asfloat(ri146.x);
+  uint4 ri149 = 0;
+  t31.GetDimensions(0x00000000u, ri149.x, ri149.y, ri149.w);
+  r5.x = asfloat(ri149.x);
   r5.y = asfloat(-(int)(asint(cb7[2].x) != 0));
   r4.w = asfloat(-(int)(asint(r4.w) != 0));
   r4.w = asfloat(asuint(r4.w) & asuint(r5.y));
   r5.x = asfloat(-(int)(asint(r5.x) != 0));
   r4.w = asfloat(asuint(r4.w) & asuint(r5.x));
   if (asuint(r4.w) != 0) {
-    uint4 ri155 = 0;
-    t32.GetDimensions(0x00000000u, ri155.x, ri155.y, ri155.w);
-    r4.w = asfloat(ri155.x);
+    uint4 ri158 = 0;
+    t32.GetDimensions(0x00000000u, ri158.x, ri158.y, ri158.w);
+    r4.w = asfloat(ri158.x);
     if (asuint(r4.w) != 0) {
       r4.xyz = t32.SampleLevel(s3, r3.yzw, 0.0).xyz;
     }
@@ -280,9 +283,9 @@ void main(float4 in_v0 : SV_POSITION,
   }
   r3.yzw = r0.xyz + -cb1[2].xyz;
   r3.yzw = cb1[2].www * r3.yzw + cb1[2].xyz;
-  float4 ri236 = 0;
-  t11.GetDimensions(0x00000000u, ri236.x, ri236.y, ri236.w);
-  r4.xy = ri236.xy;
+  float4 ri239 = 0;
+  t11.GetDimensions(0x00000000u, ri239.x, ri239.y, ri239.w);
+  r4.xy = ri239.xy;
   r4.z = r2.z * 0.0625;
   r4.zw = r2.xy * r4.zz;
   // >>> WaterPhysics
@@ -575,6 +578,7 @@ void main(float4 in_v0 : SV_POSITION,
   r1.xyz = -r0.xyz + r5.xyz;
   o0.xyz = r4.www * r1.xyz + r0.xyz;
   // >>> WaterPhysics
+  o0.xyz = WP_DepthColor(o0.xyz, length(v1.xyz));  // shallow/deep tint by water thickness
   o0.xyz += WP_SunEffects(normalize(-v7.xyz), cb12[0], cb12[1], cb12[2], cb0[2], cb0[3]);  // glitter + light through waves
   // <<< WaterPhysics
   o0.w = 0.0;

@@ -59,8 +59,10 @@ REFR_CODE = [
     '{d} += WP_RefractionOffset(wpRefXY, length(v{v}.xyz));  // waves bend what is seen through the water',
 ]
 END_CODE = [
+    'o0.xyz = WP_DepthColor(o0.xyz, length(v{p}.xyz));  // shallow/deep tint by water thickness',
     'o0.xyz += WP_SunEffects(normalize(-v{k}.xyz), cb12[0], cb12[1], cb12[2], cb0[2], cb0[3]);  // glitter + light through waves',
 ]
+DEPTH_CODE = ['wpSceneDist = {d}; wpHaveDepth = true;  // camera -> scene behind the water']
 
 fxp, out = sys.argv[1], sys.argv[2]
 data = open(fxp, 'rb').read()
@@ -111,8 +113,12 @@ for k, r in enumerate(water):
                 hook += ', refraction %s after #%d' % (rf[1], rf[0])
             oi, vk = dc.find_ps_output(D.ins), dc.find_ps_view_input(D.ins)
             if oi is not None and vk is not None and D.cbs.get(0, 0) >= 4 and D.cbs.get(12, 0) >= 3:
-                hooks[oi] = [c.format(k=vk) for c in END_CODE]
+                hooks[oi] = [c.format(k=vk, p=v) for c in END_CODE]
                 hook += ', sun effects after #%d' % oi
+            sd = dc.find_ps_scene_distance(D.ins)
+            if sd and sd[0] not in hooks:
+                hooks[sd[0]] = [c.format(d=sd[1]) for c in DEPTH_CODE]
+                hook += ', depth after #%d' % sd[0]
             code = hooks
 
     if code:

@@ -229,6 +229,7 @@ void main(float4 in_v0 : SV_POSITION,
   r0.w = r0.w * r1.x;
   o0.xyz = r0.www * r2.xyz + r0.xyz;
   // >>> WaterPhysics
+  o0.xyz = WP_DepthColor(o0.xyz, length(v1.xyz));  // shallow/deep tint by water thickness
   o0.xyz += WP_SunEffects(normalize(-v6.xyz), cb12[0], cb12[1], cb12[2], cb0[2], cb0[3]);  // glitter + light through waves
   // <<< WaterPhysics
   o0.w = 0.0;

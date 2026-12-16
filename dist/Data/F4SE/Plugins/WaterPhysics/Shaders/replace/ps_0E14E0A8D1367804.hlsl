@@ -78,6 +78,9 @@ void main(float4 in_v0 : SV_POSITION,
   r2.xyz = r3.xyz / r1.zzz;
   r1.z = dot(r2.xyz, r2.xyz);
   r1.z = sqrt(r1.z);
+  // >>> WaterPhysics
+  wpSceneDist = r1.z; wpHaveDepth = true;  // camera -> scene behind the water
+  // <<< WaterPhysics
   r2.xyz = -r0.xyz * r1.zzz;
   r1.z = dot(r2.xyz, cb2[4].xyz);
   r1.w = dot(r2.xyz, r2.xyz);
@@ -185,9 +188,9 @@ void main(float4 in_v0 : SV_POSITION,
   r0.xyz = r4.www * r3.yzw + r0.xyz;
   r3.yzw = r0.xyz + -cb1[2].xyz;
   r3.yzw = cb1[2].www * r3.yzw + cb1[2].xyz;
-  float4 ri150 = 0;
-  t11.GetDimensions(0x00000000u, ri150.x, ri150.y, ri150.w);
-  r4.xy = ri150.xy;
+  float4 ri153 = 0;
+  t11.GetDimensions(0x00000000u, ri153.x, ri153.y, ri153.w);
+  r4.xy = ri153.xy;
   r4.z = r2.z * 0.0625;
   r4.zw = r2.xy * r4.zz;
   // >>> WaterPhysics
@@ -291,6 +294,7 @@ void main(float4 in_v0 : SV_POSITION,
   r1.xyz = -r0.xyz + r5.xyz;
   o0.xyz = r4.xxx * r1.xyz + r0.xyz;
   // >>> WaterPhysics
+  o0.xyz = WP_DepthColor(o0.xyz, length(v1.xyz));  // shallow/deep tint by water thickness
   o0.xyz += WP_SunEffects(normalize(-v7.xyz), cb12[0], cb12[1], cb12[2], cb0[2], cb0[3]);  // glitter + light through waves
   // <<< WaterPhysics
   o0.w = 0.0;

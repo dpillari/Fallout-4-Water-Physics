@@ -127,6 +127,21 @@ namespace wp
 			}
 		}
 
+		splashesEnabled = ReadB("Splashes", "Enabled", splashesEnabled);
+		bulletSplash = ReadF("Splashes", "BulletStrength", bulletSplash);
+		explosionSplash = ReadF("Splashes", "ExplosionStrength", explosionSplash);
+		depthColorStrength = ReadF("Look", "DepthColorStrength", depthColorStrength);
+		depthScale = ReadF("Look", "DepthScale", depthScale);
+		auto readRGB = [&](const char* a_key, float (&a_out)[3]) {
+			std::stringstream ss(ReadStr("Look", a_key, ""));
+			std::string tok;
+			for (int i = 0; i < 3 && std::getline(ss, tok, ','); ++i) {
+				try { a_out[i] = std::stof(tok); } catch (...) {}
+			}
+		};
+		readRGB("ShallowTint", shallowTint);
+		readRGB("DeepTint", deepTint);
+
 		actorsEnabled = ReadB("Actors", "Enabled", actorsEnabled);
 		actorMaxDistance = ReadF("Actors", "MaxDistance", actorMaxDistance);
 		actorMinRadius = ReadF("Actors", "MinRadius", actorMinRadius);

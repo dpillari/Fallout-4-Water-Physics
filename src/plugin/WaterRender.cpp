@@ -40,6 +40,9 @@ namespace wp::render
 			float swell2[4];  // speed, crest sharpness, direction spread (rad), 0
 			float look[4];    // glitter strength, glitter sharpness, subsurface strength, 0
 			float sss[4];     // subsurface colour rgb, 0
+			float depth[4];   // depth colour strength, depth scale, 0, 0
+			float shallow[4]; // shallow tint rgb
+			float deep[4];    // deep tint rgb
 		};
 
 		ID3D11Device*                    g_dev{};
@@ -139,6 +142,12 @@ namespace wp::render
 			d.sss[0] = cfg.subsurfaceColor[0];
 			d.sss[1] = cfg.subsurfaceColor[1];
 			d.sss[2] = cfg.subsurfaceColor[2];
+			d.depth[0] = cfg.depthColorStrength;
+			d.depth[1] = std::max(cfg.depthScale, 1.0f);
+			for (int i = 0; i < 3; ++i) {
+				d.shallow[i] = cfg.shallowTint[i];
+				d.deep[i] = cfg.deepTint[i];
+			}
 			if (g_sim2) {
 				d.grid2[0] = g_sim2->OriginX();
 				d.grid2[1] = g_sim2->OriginY();
@@ -222,7 +231,10 @@ namespace wp::render
 				g_sim->MoveSphere(m.from, m.to, m.radius, m.waterZ, bodyScale(m.radius));
 				if (g_sim2) g_sim2->MoveSphere(m.from, m.to, coarseR(m.radius), m.waterZ, bodyScale(m.radius));
 			}
-			for (const auto& i : game::DrainImpulses()) g_sim->AddImpulse(i.x, i.y, i.radius, i.strength);
+			for (const auto& i : game::DrainImpulses()) {
+				if (i.radius > 0.0f) g_sim->AddImpulse(i.x, i.y, i.radius, i.strength);
+				if (i.craterRadius > 0.0f && g_sim2) g_sim2->AddCrater(i.x, i.y, i.craterRadius, i.craterDepth);
+			}
 
 			if (cfg.rainTest && cfg.rainDropsPerSecond > 0.0f) {
 				std::poisson_distribution<int> drops(cfg.rainDropsPerSecond / cfg.stepsPerSecond);

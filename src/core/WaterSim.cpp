@@ -236,6 +236,28 @@ namespace wp
 		}
 	}
 
+	void WaterSim::AddCrater(float a_worldX, float a_worldY, float a_radius, float a_depth)
+	{
+		if (a_radius <= 0.0f || !_placed) return;
+		// 2D Ricker profile: -D * (1 - r^2/(2s^2)) * exp(-r^2/(2s^2)); integrates to zero.
+		const float s = a_radius / 2.0f;  // rim crest sits at r = 2s
+		const float s2 = 2.0f * s * s;
+		const float reach = 4.0f * s;
+		const int   cx = static_cast<int>(std::floor((a_worldX - _originX) / _s.cellSize));
+		const int   cy = static_cast<int>(std::floor((a_worldY - _originY) / _s.cellSize));
+		const int   rc = static_cast<int>(std::ceil(reach / _s.cellSize));
+		for (int y = std::max(0, cy - rc); y <= std::min(_s.gridSize - 1, cy + rc); ++y) {
+			for (int x = std::max(0, cx - rc); x <= std::min(_s.gridSize - 1, cx + rc); ++x) {
+				const float wx = _originX + (x + 0.5f) * _s.cellSize - a_worldX;
+				const float wy = _originY + (y + 0.5f) * _s.cellSize - a_worldY;
+				const float q = (wx * wx + wy * wy) / s2;
+				if (q > 8.0f) continue;
+				float& h = _h[Idx(x, y)];
+				h = SoftClamp(h - a_depth * (1.0f - q) * std::exp(-q));
+			}
+		}
+	}
+
 	float WaterSim::SampleHeight(float a_worldX, float a_worldY) const
 	{
 		if (!_placed) return 0.0f;

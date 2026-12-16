@@ -12,6 +12,7 @@
 #include <Windows.h>
 
 #include <algorithm>
+#include <cmath>
 #include <format>
 #include <mutex>
 #include <atomic>
@@ -87,8 +88,89 @@ namespace wp::game
 		}
 	}
 
+	namespace
+	{
+		// ---- Bullets / lasers / arrows: Projectile::AddImpact (vfunc 0xE4) per projectile class.
+		void OnProjectileImpact(RE::Projectile* a_proj, const RE::NiPoint3A& a_at)
+		{
+			const auto& cfg = Config::Get();
+			if (!cfg.splashesEnabled || cfg.bulletSplash <= 0.0f || !a_proj) return;
+			if (a_proj->explosion) return;  // explosive rounds are handled by the explosion hook
+			float waterZ = 0.0f;
+			if (!render::WaterHeightNear(Vec3{ a_at.x, a_at.y, a_at.z }, waterZ) || std::fabs(a_at.z - waterZ) > 25.0f) return;
+			const float k = cfg.bulletSplash;
+			PushImpulse({ a_at.x, a_at.y, 15.0f, -4.0f * k, 70.0f, 7.0f * k });
+		}
+
+		template <std::size_t I>
+		struct ImpactHook
+		{
+			static inline std::uintptr_t orig{ 0 };
+			static std::uint32_t         thunk(RE::Projectile* a_this, const RE::Projectile::ImpactCreation& a_data)
+			{
+				OnProjectileImpact(a_this, a_data.contactPoint);
+				return reinterpret_cast<std::uint32_t (*)(RE::Projectile*, const RE::Projectile::ImpactCreation&)>(orig)(a_this, a_data);
+			}
+		};
+
+		// ---- Explosions: Explosion::Initialize (vfunc 0xC6). Big volume-neutral crater
+		// (deep centre, raised rim) sized by the blast radius, which spreads as rings.
+		void OnExplosion(RE::Explosion* a_exp)
+		{
+			const auto& cfg = Config::Get();
+			if (!cfg.splashesEnabled || cfg.explosionSplash <= 0.0f || !a_exp) return;
+			const auto& p = a_exp->data.location;
+			float       waterZ = 0.0f;
+			if (!render::WaterHeightNear(Vec3{ p.x, p.y, p.z - 100.0f }, waterZ)) return;
+			const float blast = std::max(a_exp->outerRadius, 100.0f);
+			const float above = p.z - waterZ;  // explosions above the water still push it
+			const float reach = std::max(blast * 0.6f, 150.0f);
+			if (above > reach || above < -blast) return;
+			const float prox = 1.0f - std::clamp(std::fabs(above) / reach, 0.0f, 1.0f);
+			const float r = std::clamp(blast * 0.5f, 150.0f, 450.0f);
+			const float depth = std::clamp(r * 0.2f, 30.0f, 90.0f) * prox * cfg.explosionSplash;
+			PushImpulse({ p.x, p.y, std::min(r * 0.5f, 120.0f), -8.0f * prox * cfg.explosionSplash, r, depth });
+			log::info("explosion splash: blast radius {:.0f}, {:.0f} units above water, crater r {:.0f} depth {:.0f}", blast, above, r, depth);
+		}
+
+		template <std::size_t I>
+		struct ExplosionHook
+		{
+			static inline std::uintptr_t orig{ 0 };
+			static void                  thunk(RE::Explosion* a_this)
+			{
+				reinterpret_cast<void (*)(RE::Explosion*)>(orig)(a_this);
+				OnExplosion(a_this);
+			}
+		};
+
+		template <std::size_t I>
+		void HookImpact(const std::array<REL::ID, 8>& a_vtbl, const char* a_name)
+		{
+			REL::Relocation<std::uintptr_t> vt{ a_vtbl[0] };
+			ImpactHook<I>::orig = vt.write_vfunc(0xE4, ImpactHook<I>::thunk);
+			log::info("splash hook: {}::AddImpact", a_name);
+		}
+	}
+
 	void Install()
 	{
+		HookImpact<0>(RE::VTABLE::MissileProjectile, "MissileProjectile");  // bullets
+		HookImpact<1>(RE::VTABLE::ArrowProjectile, "ArrowProjectile");
+		HookImpact<2>(RE::VTABLE::ConeProjectile, "ConeProjectile");
+		{
+			REL::Relocation<std::uintptr_t> vt{ RE::VTABLE::BeamProjectile[0] };  // lasers
+			ImpactHook<3>::orig = vt.write_vfunc(0xE4, ImpactHook<3>::thunk);
+		}
+		{
+			REL::Relocation<std::uintptr_t> vt{ RE::VTABLE::Explosion[0] };
+			ExplosionHook<0>::orig = vt.write_vfunc(0xC6, ExplosionHook<0>::thunk);
+		}
+		{
+			REL::Relocation<std::uintptr_t> vt{ RE::VTABLE::ChainExplosion[0] };
+			ExplosionHook<1>::orig = vt.write_vfunc(0xC6, ExplosionHook<1>::thunk);
+		}
+		log::info("splash hooks installed (bullets, lasers, arrows, explosions)");
 		log::info("game glue: NPC/creature water displacement via F4SE task interface ({})",
 			F4SE::GetTaskInterface() ? "available" : "MISSING - NPC wakes off");
 	}

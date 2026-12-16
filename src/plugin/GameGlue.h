@@ -22,7 +22,9 @@ namespace wp::game
 
 	struct Impulse
 	{
-		float x{ 0 }, y{ 0 }, radius{ 50.0f }, strength{ -10.0f };
+		float x{ 0 }, y{ 0 };
+		float radius{ 0.0f }, strength{ 0.0f };          // fine layer velocity push (ripple ring)
+		float craterRadius{ 0.0f }, craterDepth{ 0.0f };  // coarse layer crater (waves that move geometry)
 	};
 
 	void Install();

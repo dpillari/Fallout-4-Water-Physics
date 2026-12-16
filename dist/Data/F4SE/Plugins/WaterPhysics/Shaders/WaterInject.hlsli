@@ -26,12 +26,29 @@ cbuffer WaterPhysicsCB : register(WP_CB_REG)
 	float4 wpSwell2;  // speed multiplier, crest sharpness, direction spread (rad), -
 	float4 wpLook;    // glitter strength, glitter sharpness, subsurface strength, -
 	float4 wpSSS;     // subsurface (light through waves) colour rgb, -
+	float4 wpDepth;   // depth colour strength, depth scale (units), -, -
+	float4 wpShallow; // shallow tint rgb
+	float4 wpDeep;    // deep tint rgb
 };
 
 // Per-pixel values handed from the normal hook to the end-of-shader effects.
 static float3 wpN     = float3(0, 0, 1);  // final world-space water normal
 static float2 wpXY    = float2(0, 0);     // world XY of this pixel
 static bool   wpHaveN = false;
+static float  wpSceneDist = 0.0;          // camera -> scene behind the water (captured from the game)
+static bool   wpHaveDepth = false;
+
+// Depth colour: tint by how much water the view ray passes through. Clear/greenish
+// where thin (shallows, shore), deep blue where thick. Multiplicative, so the game's
+// lighting, reflections and fog stay intact.
+float3 WP_DepthColor(float3 color, float surfaceDist)
+{
+	if (!wpHaveDepth || wpDepth.x <= 0.0 || wpParams.w <= 0.0) return color;
+	const float thick = max(wpSceneDist - surfaceDist, 0.0);
+	const float d     = 1.0 - exp(-thick / max(wpDepth.y, 1.0));
+	const float3 tint = lerp(wpShallow.rgb, wpDeep.rgb, d);
+	return lerp(color, color * tint, wpDepth.x);
+}
 
 // ---- Ambient swell: 8 directional waves, deep-water dispersion, sharpened crests.
 // Returns height (units) and writes the slope (dh/dx, dh/dy).
