@@ -280,7 +280,10 @@ namespace wp::render
 			float       wz = 0.0f;
 			const float headZ = p.z + a_cfg.headHeight;
 			const bool  wasActive = g_underActive;
-			g_underActive = havePlayer && WaterAbove(headZ + 5.0f, wz);  // the lowest surface above the head
+			// The game's own water surface at the player; detected planes only as a fallback.
+			bool haveWater = game::GetPlayerWaterHeight(wz);
+			if (!haveWater) haveWater = WaterAbove(headZ + 5.0f, wz);
+			g_underActive = havePlayer && haveWater && headZ < wz - 5.0f;
 			if (g_underActive) g_underWaterZ = wz;
 
 			std::uniform_real_distribution<float> u(0.0f, 1.0f);
@@ -330,7 +333,8 @@ namespace wp::render
 			if (game::GetPlayerPosition(p)) {
 				g_sim->Recenter(p.x, p.y);
 				if (g_sim2) g_sim2->Recenter(p.x, p.y);
-				const float waterZ = game::GetWaterHeight(p, cfg.waterZ);
+				float waterZ = 0.0f;
+				if (!game::GetPlayerWaterHeight(waterZ)) waterZ = game::GetWaterHeight(p, cfg.waterZ);
 				// Player as a sphere centred ~half a radius above the feet.
 				Vec3 c{ p.x, p.y, p.z + cfg.playerRadius * 0.5f };
 				const Vec3 from = g_havePlayer ? g_lastPlayer : c;

@@ -87,16 +87,16 @@ float4 main(float4 pos : SV_Position, float2 uv : TEXCOORD0) : SV_Target
 
 	const float  dRaw = t2.SampleLevel(s2, suv, 0).x;
 	const bool   sky  = dRaw >= 0.99999;
-	float3       rel  = Unproject(suv, dRaw);
-	float        dist = length(rel);
-	if (sky || !(dist < 1e6)) dist = 1e5;
-	const float3 dir  = rel / max(length(rel), 1e-3);
-	// Fog distance from the game's own depth linearisation (as the vanilla fog does), so the
-	// murk is right even if the reconstructed world position is not.
-	const float  eLin   = 1.0 - dRaw;
-	const float  linD   = (eLin > 0.00001) ? cb2[2].w / (eLin * cb2[2].z + cb2[2].y) : 1e5;
-	const float  fogD   = (linD > 0.0 && linD < 1e6) ? linD : 1e5;
-	const float3 P    = cam + dir * dist;
+	// Distance from the game's own depth linearisation (exactly what the vanilla fog uses);
+	// the camera matrices are only used for the view direction.
+	const float  eLin = 1.0 - dRaw;
+	const float  linD = (eLin > 0.00001) ? cb2[2].w / (eLin * cb2[2].z + cb2[2].y) : 1e5;
+	const float  fogD = (!sky && linD > 0.0 && linD < 1e6) ? linD : 1e5;
+	const float3 fwd  = normalize(Unproject(float2(0.5, 0.5), 0.5));
+	const float3 dir  = normalize(Unproject(suv, max(dRaw, 0.5)));
+	const float  dist = fogD / max(dot(dir, fwd), 0.05);  // view depth -> distance along the ray
+	const float3 rel  = dir * dist;
+	const float3 P    = cam + rel;
 	float4       col  = t0.SampleLevel(s0, suv, 0);
 
 	const float3 sunW = SunWorld();
@@ -114,7 +114,7 @@ float4 main(float4 pos : SV_Position, float2 uv : TEXCOORD0) : SV_Target
 	const float  c2   = WP_CausticLayer(cp * 0.83 + float2(-0.08, 0.05) * t + 17.3, t * 1.1);
 	float        I    = 0.5 * (c1 + c2) + c1 * c2;
 	I = lerp(0.35, I, saturate(1.5 - length(fwidth(cp)) * 2.0));
-	const float cFade = (sky ? 0.0 : 1.0) * smoothstep(0.0, 8.0, below) * exp(-below / max(wpCaustic.z * 2.0, 1.0)) *
+	const float cFade = (sky ? 0.0 : 1.5) * smoothstep(0.0, 8.0, below) * exp(-below / max(wpCaustic.z * 5.0, 1.0)) *
 	                    saturate(1.0 - dist / max(wpCaustic.w, 1.0)) * saturate(dot(N, sunW) * 1.5 + 0.1);
 	col.rgb *= max(1.0 + wpUnder2.x * cFade * (I * 1.8 - 0.15) * sunTint, 0.0);
 
@@ -148,7 +148,7 @@ float4 main(float4 pos : SV_Position, float2 uv : TEXCOORD0) : SV_Target
 		}
 		acc /= steps;
 		const float phase = 0.35 + 2.0 * pow(saturate(dot(dir, sunW)), 4.0);
-		col.rgb += fogCol * sunTint * (wpUnder2.y * 6.0 * acc * phase);
+		col.rgb += fogCol * sunTint * (wpUnder2.y * 18.0 * acc * phase);
 	}
 
 	// ---- bubbles: small silvery spheres (total internal reflection makes their rims bright) ----

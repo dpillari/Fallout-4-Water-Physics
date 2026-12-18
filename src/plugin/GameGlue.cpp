@@ -72,9 +72,30 @@ namespace wp::game
 			}
 		}
 
+		// The game's own water surface for the player (what "is in water" uses).
+		std::atomic<float> g_playerWaterZ{ -1.0e9f };
+
+		bool ReadPlayerWater(float* a_out)
+		{
+			__try {
+				auto* player = RE::PlayerCharacter::GetSingleton();
+				if (!player) return false;
+				const float h = player->GetRelevantWaterHeight();
+				if (!std::isfinite(h) || h < -1.0e6f || h > 1.0e6f) return false;
+				*a_out = h;
+				return true;
+			} __except (1) {
+				return false;
+			}
+		}
+
 		void MainThreadUpdate()
 		{
 			g_taskPending = false;
+			{
+				float h = 0.0f;
+				g_playerWaterZ = ReadPlayerWater(&h) ? h : -1.0e9f;
+			}
 			{
 				SunInfo s{};
 				if (ReadSun(&s)) {
@@ -304,6 +325,14 @@ namespace wp::game
 	{
 		std::lock_guard l(g_qMutex);
 		g_moves.push_back(a_m);
+	}
+
+	bool GetPlayerWaterHeight(float& a_out)
+	{
+		const float h = g_playerWaterZ.load();
+		if (h < -1.0e8f) return false;
+		a_out = h;
+		return true;
 	}
 
 	bool GetSun(SunInfo& a_out)
