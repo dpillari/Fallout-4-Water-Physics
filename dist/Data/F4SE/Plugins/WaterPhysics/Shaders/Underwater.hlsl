@@ -91,6 +91,11 @@ float4 main(float4 pos : SV_Position, float2 uv : TEXCOORD0) : SV_Target
 	float        dist = length(rel);
 	if (sky || !(dist < 1e6)) dist = 1e5;
 	const float3 dir  = rel / max(length(rel), 1e-3);
+	// Fog distance from the game's own depth linearisation (as the vanilla fog does), so the
+	// murk is right even if the reconstructed world position is not.
+	const float  eLin   = 1.0 - dRaw;
+	const float  linD   = (eLin > 0.00001) ? cb2[2].w / (eLin * cb2[2].z + cb2[2].y) : 1e5;
+	const float  fogD   = (linD > 0.0 && linD < 1e6) ? linD : 1e5;
 	const float3 P    = cam + dir * dist;
 	float4       col  = t0.SampleLevel(s0, suv, 0);
 
@@ -123,8 +128,9 @@ float4 main(float4 pos : SV_Position, float2 uv : TEXCOORD0) : SV_Target
 	fogCol *= lerp(1.0, 0.55, saturate((waterZ - cam.z) / 2500.0));  // darker the deeper you dive
 
 	// Red is absorbed first, then green: distant things turn blue-green, then fade out.
+	// Beyond ~2.5x Clarity everything is lost in the murk.
 	const float3 absorb = float3(2.2, 1.0, 0.8) / max(wpUnder.z, 50.0);
-	const float3 T = exp(-absorb * dist);
+	const float3 T = exp(-absorb * fogD) * (1.0 - smoothstep(1.2, 2.5, fogD / max(wpUnder.z, 50.0)));
 	col.rgb = col.rgb * T + fogCol * (1.0 - T);
 
 	// ---- god rays: march the view ray, light where the moving beam pattern projects ----

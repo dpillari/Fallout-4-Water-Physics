@@ -65,6 +65,17 @@ namespace wp::render
 		ComPtr<ID3D11PixelShader>       g_underPS;          // Shaders/Underwater.hlsl
 		ComPtr<ID3D11Buffer>            g_sunCB;            // copy of the water shader's cb0 (sun direction/colour)
 		std::atomic<std::uint64_t>      g_underDraws{ 0 };
+
+		// The scene camera (the game's per-frame b12 block) as seen by the water draw. The
+		// underwater pass is a full-screen effect and may get a different camera in b12, so
+		// it is given this instead: a copy taken this frame if water was drawn, else the
+		// water draw's own buffer (if it is a separate buffer), else the last copy.
+		ComPtr<ID3D11Buffer>            g_camCopy;
+		UINT                            g_camCopySize{ 0 };
+		ComPtr<ID3D11Buffer>            g_sceneCB12;
+		std::uint64_t                   g_frameNo{ 0 };
+		std::uint64_t                   g_camCopyFrame{ ~0ull };
+		std::string                     g_camSource{ "none" };
 		std::vector<Blast> g_blasts;  // render thread only
 
 		ID3D11Device*                    g_dev{};
@@ -525,6 +536,7 @@ namespace wp::render
 	void Frame(ID3D11DeviceContext* a_ctx)
 	{
 		if (!g_sim || !g_tex) return;
+		++g_frameNo;
 		ResolvePlanes(a_ctx);
 		const auto now = std::chrono::steady_clock::now();
 		double     dt = std::chrono::duration<double>(now - g_last).count();
@@ -558,6 +570,31 @@ namespace wp::render
 	{
 		if (!g_srv || !g_cb) return false;
 		SamplePlane(a_ctx);
+		if (g_camCopyFrame != g_frameNo) {  // scene camera for the underwater pass, once per frame
+			ID3D11Buffer* cb12 = nullptr;
+			a_ctx->PSGetConstantBuffers(12, 1, &cb12);
+			if (cb12) {
+				D3D11_BUFFER_DESC bd{};
+				cb12->GetDesc(&bd);
+				if (bd.ByteWidth >= 576 && bd.ByteWidth <= 4096) {
+					if (!g_camCopy || g_camCopySize != bd.ByteWidth) {
+						D3D11_BUFFER_DESC cd{};
+						cd.ByteWidth = bd.ByteWidth;
+						cd.Usage = D3D11_USAGE_DEFAULT;
+						cd.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
+						g_camCopy.Reset();
+						if (SUCCEEDED(g_dev->CreateBuffer(&cd, nullptr, &g_camCopy))) g_camCopySize = bd.ByteWidth;
+					}
+					if (g_camCopy) {
+						const D3D11_BOX box{ 0, 0, 0, bd.ByteWidth, 1, 1 };
+						a_ctx->CopySubresourceRegion(g_camCopy.Get(), 0, 0, 0, 0, cb12, 0, &box);
+						g_camCopyFrame = g_frameNo;
+					}
+					g_sceneCB12 = cb12;
+				}
+				cb12->Release();
+			}
+		}
 		if (g_sunCB) {  // sun direction/colour for the underwater pass (water shader's cb0 rows 2-3)
 			ID3D11Buffer* cb0 = nullptr;
 			a_ctx->PSGetConstantBuffers(0, 1, &cb0);
@@ -701,6 +738,24 @@ namespace wp::render
 		a_ctx->PSGetShaderResources(t, 2, a_r.psSRV);
 		a_ctx->PSGetConstantBuffers(b, 1, &a_r.psCB);
 		a_ctx->PSGetConstantBuffers(3, 1, &a_r.sunCB);
+		a_ctx->PSGetConstantBuffers(12, 1, &a_r.cb12);
+		{
+			ID3D11Buffer* cam = nullptr;
+			if (g_camCopy && g_camCopyFrame == g_frameNo) {
+				cam = g_camCopy.Get();
+				g_camSource = "copy from this frame's water draw";
+			} else if (g_sceneCB12 && g_sceneCB12.Get() != a_r.cb12) {
+				cam = g_sceneCB12.Get();
+				g_camSource = "water draw's camera buffer (no water drawn this frame)";
+			} else if (g_camCopy) {
+				cam = g_camCopy.Get();
+				g_camSource = "last copy (no water drawn this frame)";
+			} else {
+				g_camSource = "game's (no water drawn yet)";
+			}
+			g_camSource += (g_sceneCB12 && g_sceneCB12.Get() == a_r.cb12) ? ", pass shares the water's buffer" : ", pass has its own buffer";
+			if (cam) a_ctx->PSSetConstantBuffers(12, 1, &cam);
+		}
 		ID3D11ShaderResourceView* srvs[2] = { g_srv.Get(), g_srv2.Get() };
 		ID3D11Buffer*             cb = g_cb.Get();
 		ID3D11Buffer*             sun = g_sunCB.Get();
@@ -721,6 +776,8 @@ namespace wp::render
 		a_ctx->PSSetShaderResources(static_cast<UINT>(cfg.srvSlot), 2, a_r.psSRV);
 		a_ctx->PSSetConstantBuffers(static_cast<UINT>(cfg.cbSlot), 1, &a_r.psCB);
 		a_ctx->PSSetConstantBuffers(3, 1, &a_r.sunCB);
+		a_ctx->PSSetConstantBuffers(12, 1, &a_r.cb12);
+		if (a_r.cb12) { a_r.cb12->Release(); a_r.cb12 = nullptr; }
 		for (auto*& p : a_r.psSRV)
 			if (p) { p->Release(); p = nullptr; }
 		if (a_r.psCB) { a_r.psCB->Release(); a_r.psCB = nullptr; }
@@ -732,8 +789,8 @@ namespace wp::render
 	{
 		game::SunInfo s;
 		const bool    sun = game::GetSun(s);
-		return std::format("underwater: {} (surface {:.0f}) passes={} bubbles={} | sun {}", g_underActive ? "yes" : "no", g_underWaterZ,
-			g_underDraws.exchange(0), g_bubbles.size(),
+		return std::format("underwater: {} (surface {:.0f}) passes={} bubbles={} | camera: {} | sun {}", g_underActive ? "yes" : "no", g_underWaterZ,
+			g_underDraws.exchange(0), g_bubbles.size(), g_camSource,
 			sun ? std::format("dir {:.2f} {:.2f} {:.2f} colour {:.2f} {:.2f} {:.2f}", s.dir[0], s.dir[1], s.dir[2], s.color[0], s.color[1], s.color[2]) : std::string("not found"));
 	}
 

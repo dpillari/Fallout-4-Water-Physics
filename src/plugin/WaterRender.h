@@ -21,6 +21,7 @@ namespace wp::render
 		ID3D11Buffer*             vsCB{};
 		ID3D11Buffer*             psCB{};
 		ID3D11Buffer*             sunCB{};
+		ID3D11Buffer*             cb12{};
 		bool                      underwater{ false };
 		ID3D11VertexShader*       origVS{};
 		ID3D11PixelShader*        origPS{};
