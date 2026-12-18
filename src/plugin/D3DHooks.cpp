@@ -523,7 +523,12 @@ namespace wp::d3d
 			// Underwater: hide the game's fog quad and replace its blur/fog pass with ours.
 			if (!a_s.skip && cfg.underwaterEnabled && g_injectOn && cfg.injectEnabled && st.ps) {
 				if (cfg.underwaterHidePS.contains(st.ps)) {
-					if (render::UnderwaterReady()) a_s.skip = true;
+					if (render::UnderwaterReady()) {
+						const auto f = g_frames.load();
+						if (g_lastSimFrame.exchange(f) != f) render::Frame(a_s.ctx);  // start this frame first
+						render::CaptureSceneCamera(a_s.ctx);  // drawn every underwater frame: freshest camera
+						a_s.skip = true;
+					}
 				} else if (st.ps == cfg.underwaterBlendPS) {
 					const auto f = g_frames.load();
 					if (g_lastSimFrame.exchange(f) != f) render::Frame(a_s.ctx);  // even with no water surface on screen

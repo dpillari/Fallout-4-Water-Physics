@@ -280,7 +280,7 @@ namespace wp::render
 			float       wz = 0.0f;
 			const float headZ = p.z + a_cfg.headHeight;
 			const bool  wasActive = g_underActive;
-			g_underActive = havePlayer && WaterAbove(headZ - 150.0f, wz) && headZ < wz - 5.0f;
+			g_underActive = havePlayer && WaterAbove(headZ + 5.0f, wz);  // the lowest surface above the head
 			if (g_underActive) g_underWaterZ = wz;
 
 			std::uniform_real_distribution<float> u(0.0f, 1.0f);
@@ -565,36 +565,43 @@ namespace wp::render
 		}
 	}
 
+	// Copy the scene camera (b12) for the underwater pass, once per frame.
+	void CaptureSceneCamera(ID3D11DeviceContext* a_ctx)
+	{
+		if (!g_dev) return;
+	if (g_camCopyFrame != g_frameNo) {
+		ID3D11Buffer* cb12 = nullptr;
+		a_ctx->PSGetConstantBuffers(12, 1, &cb12);
+		if (cb12) {
+			D3D11_BUFFER_DESC bd{};
+			cb12->GetDesc(&bd);
+			if (bd.ByteWidth >= 576 && bd.ByteWidth <= 4096) {
+				if (!g_camCopy || g_camCopySize != bd.ByteWidth) {
+					D3D11_BUFFER_DESC cd{};
+					cd.ByteWidth = bd.ByteWidth;
+					cd.Usage = D3D11_USAGE_DEFAULT;
+					cd.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
+					g_camCopy.Reset();
+					if (SUCCEEDED(g_dev->CreateBuffer(&cd, nullptr, &g_camCopy))) g_camCopySize = bd.ByteWidth;
+				}
+				if (g_camCopy) {
+					const D3D11_BOX box{ 0, 0, 0, bd.ByteWidth, 1, 1 };
+					a_ctx->CopySubresourceRegion(g_camCopy.Get(), 0, 0, 0, 0, cb12, 0, &box);
+					g_camCopyFrame = g_frameNo;
+				}
+				g_sceneCB12 = cb12;
+			}
+			cb12->Release();
+		}
+	}
+	}
+
 	bool BindForWaterDraw(ID3D11DeviceContext* a_ctx, std::uint64_t a_vs, std::uint64_t a_ps,
 		ID3D11VertexShader* a_vsPtr, ID3D11PixelShader* a_psPtr, Restore& a_r)
 	{
 		if (!g_srv || !g_cb) return false;
 		SamplePlane(a_ctx);
-		if (g_camCopyFrame != g_frameNo) {  // scene camera for the underwater pass, once per frame
-			ID3D11Buffer* cb12 = nullptr;
-			a_ctx->PSGetConstantBuffers(12, 1, &cb12);
-			if (cb12) {
-				D3D11_BUFFER_DESC bd{};
-				cb12->GetDesc(&bd);
-				if (bd.ByteWidth >= 576 && bd.ByteWidth <= 4096) {
-					if (!g_camCopy || g_camCopySize != bd.ByteWidth) {
-						D3D11_BUFFER_DESC cd{};
-						cd.ByteWidth = bd.ByteWidth;
-						cd.Usage = D3D11_USAGE_DEFAULT;
-						cd.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
-						g_camCopy.Reset();
-						if (SUCCEEDED(g_dev->CreateBuffer(&cd, nullptr, &g_camCopy))) g_camCopySize = bd.ByteWidth;
-					}
-					if (g_camCopy) {
-						const D3D11_BOX box{ 0, 0, 0, bd.ByteWidth, 1, 1 };
-						a_ctx->CopySubresourceRegion(g_camCopy.Get(), 0, 0, 0, 0, cb12, 0, &box);
-						g_camCopyFrame = g_frameNo;
-					}
-					g_sceneCB12 = cb12;
-				}
-				cb12->Release();
-			}
-		}
+		CaptureSceneCamera(a_ctx);
 		if (g_sunCB) {  // sun direction/colour for the underwater pass (water shader's cb0 rows 2-3)
 			ID3D11Buffer* cb0 = nullptr;
 			a_ctx->PSGetConstantBuffers(0, 1, &cb0);
