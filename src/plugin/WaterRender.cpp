@@ -43,7 +43,12 @@ namespace wp::render
 			float depth[4];   // depth colour strength, depth scale, 0, 0
 			float shallow[4]; // shallow tint rgb
 			float deep[4];    // deep tint rgb
+			float blast[4];   // ring speed, wavelength, fade time, active count
+			float blasts[8][4];  // x, y, start time, height
 		};
+
+		struct Blast { float x, y, start, height; };
+		std::vector<Blast> g_blasts;  // render thread only
 
 		ID3D11Device*                    g_dev{};
 		ComPtr<ID3D11Texture2D>          g_tex;
@@ -144,6 +149,23 @@ namespace wp::render
 			d.sss[2] = cfg.subsurfaceColor[2];
 			d.depth[0] = cfg.depthColorStrength;
 			d.depth[1] = std::max(cfg.depthScale, 1.0f);
+			{
+				// Drop rings that have faded out; newest last.
+				const float life = 3.5f * std::max(cfg.explosionWaveFade, 0.1f);
+				std::erase_if(g_blasts, [&](const Blast& b) { return static_cast<float>(g_time) - b.start > life; });
+				d.blast[0] = cfg.explosionWaveSpeed;
+				d.blast[1] = cfg.explosionWavelength;
+				d.blast[2] = cfg.explosionWaveFade;
+				const int n = static_cast<int>(std::min<std::size_t>(g_blasts.size(), 8));
+				d.blast[3] = static_cast<float>(n);
+				for (int i = 0; i < n; ++i) {
+					const auto& b = g_blasts[g_blasts.size() - n + i];
+					d.blasts[i][0] = b.x;
+					d.blasts[i][1] = b.y;
+					d.blasts[i][2] = b.start;
+					d.blasts[i][3] = b.height;
+				}
+			}
 			for (int i = 0; i < 3; ++i) {
 				d.shallow[i] = cfg.shallowTint[i];
 				d.deep[i] = cfg.deepTint[i];
@@ -234,6 +256,10 @@ namespace wp::render
 			for (const auto& i : game::DrainImpulses()) {
 				if (i.radius > 0.0f) g_sim->AddImpulse(i.x, i.y, i.radius, i.strength);
 				if (i.craterRadius > 0.0f && g_sim2) g_sim2->AddCrater(i.x, i.y, i.craterRadius, i.craterDepth);
+				if (i.ringHeight > 0.0f) {
+					if (g_blasts.size() >= 8) g_blasts.erase(g_blasts.begin());
+					g_blasts.push_back({ i.x, i.y, static_cast<float>(g_time), i.ringHeight });
+				}
 			}
 
 			if (cfg.rainTest && cfg.rainDropsPerSecond > 0.0f) {

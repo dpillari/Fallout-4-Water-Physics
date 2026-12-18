@@ -29,6 +29,8 @@ cbuffer WaterPhysicsCB : register(WP_CB_REG)
 	float4 wpDepth;   // depth colour strength, depth scale (units), -, -
 	float4 wpShallow; // shallow tint rgb
 	float4 wpDeep;    // deep tint rgb
+	float4 wpBlast;   // explosion rings: speed (units/s), wavelength, fade time (s), active count
+	float4 wpBlasts[8]; // per explosion: world x, world y, start time, wave height (units)
 };
 
 // Per-pixel values handed from the normal hook to the end-of-shader effects.
@@ -116,13 +118,58 @@ float WP_HeightCoarseSmooth(float2 worldXY)
 	               WP_SampleGrid(wpHeight2, wpGrid2, worldXY + float2(0, e)) + WP_SampleGrid(wpHeight2, wpGrid2, worldXY - float2(0, e)));
 }
 
+// Explosion rings: a smooth packet of ~3 crests travelling outward from each blast at
+// wpBlast.x, spreading (1/sqrt r) and fading over time. Analytic, so it stays tall and
+// smooth however far it travels. Returns height; slope gets dh/dx, dh/dy.
+float WP_Blast(float2 p, out float2 slope)
+{
+	slope = 0;
+	const int n = (int)wpBlast.w;
+	if (n <= 0 || wpParams.w <= 0.0) return 0.0;
+	const float c   = max(wpBlast.x, 1.0);
+	const float lam = max(wpBlast.y, 50.0);
+	const float tau = max(wpBlast.z, 0.1);
+	const float k   = 6.2831853 / lam;
+	const float w   = 1.2 * lam;   // packet width
+	const float r0  = 2.0 * lam;   // spreading reference radius
+	const float ri  = 0.5 * lam;   // inner taper (no cone tip at the centre)
+	float h = 0;
+	[loop] for (int i = 0; i < n && i < 8; ++i) {
+		const float4 b = wpBlasts[i];
+		const float  t = wpParams.z - b.z;
+		if (t <= 0.0) continue;
+		const float2 d  = p - b.xy;
+		const float  r2 = dot(d, d);
+		const float  R  = c * t;
+		if (r2 > (R + lam) * (R + lam)) continue;
+		const float r  = sqrt(r2) + 1e-3;
+		const float u  = r - R;              // < 0 behind the leading edge
+		const float a  = (u + lam) / w;
+		const float E  = exp(-a * a);
+		const float S  = sqrt(r0 / (r0 + r));
+		const float qi = (r / ri) * (r / ri);
+		const float Q  = 1.0 - exp(-qi);
+		const float A  = b.w * exp(-t / tau) * saturate(t * 4.0);
+		const float cs = cos(k * u), sn = sin(k * u);
+		h += A * Q * S * E * cs;
+		const float dS = -0.5 * S / (r0 + r);
+		const float dE = -2.0 * a / w * E;
+		const float dQ = 2.0 * r / (ri * ri) * exp(-qi);
+		const float dhdr = A * (dQ * S * E * cs + Q * (dS * E * cs + S * dE * cs - S * E * k * sn));
+		slope += dhdr * d / r;
+	}
+	return h;
+}
+
 // Geometry displacement (world units) used by the vertex / domain / geometry shaders:
 // coarse waves plus (optionally) the fine ripples, now that the mesh is dense enough.
 float WP_Height(float2 worldXY)
 {
 	float2 swellSlope;
 	const float swell = WP_Swell(worldXY, swellSlope);
-	return (WP_HeightCoarseSmooth(worldXY) + WP_HeightFine(worldXY) * wpTess2.y) * wpParams.x * wpParams.w + swell;
+	float2 blastSlope;
+	const float blast = WP_Blast(worldXY, blastSlope);
+	return (WP_HeightCoarseSmooth(worldXY) + WP_HeightFine(worldXY) * wpTess2.y) * wpParams.x * wpParams.w + swell + blast * wpParams.x;
 }
 
 // Surface slope (dh/dx, dh/dy) of both layers: coarse at its true slope so lighting
@@ -140,7 +187,9 @@ float2 WP_Slope(float2 worldXY)
 	}
 	float2 swellSlope;
 	WP_Swell(worldXY, swellSlope);
-	return (s1 * wpParams.y + s2 * wpParams.x) * wpParams.w + swellSlope;
+	float2 blastSlope;
+	WP_Blast(worldXY, blastSlope);
+	return (s1 * wpParams.y + s2 * wpParams.x) * wpParams.w + swellSlope + blastSlope * wpParams.x;
 }
 
 float3 WP_Normal(float2 worldXY)

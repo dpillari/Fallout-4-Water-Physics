@@ -172,8 +172,10 @@ namespace wp::game
 				const float prox = 1.0f - std::clamp(std::fabs(above) / reach, 0.0f, 1.0f);
 				const float r = std::clamp(blast * 0.5f, 150.0f, 450.0f);
 				const float depth = std::clamp(r * 0.2f, 30.0f, 90.0f) * prox * cfg.explosionSplash;
-				PushImpulse({ e.x, e.y, std::min(r * 0.5f, 120.0f), -8.0f * prox * cfg.explosionSplash, r, depth });
-				log::info("explosion splash: blast radius {:.0f}, {:.0f} units above water, crater r {:.0f} depth {:.0f}", blast, above, r, depth);
+				// Rings: grenade-sized (blast 500) gets ExplosionWaveHeight; bigger blasts more, up to 2x.
+				const float ring = cfg.explosionWaveHeight * std::clamp(std::sqrt(blast / 500.0f), 0.5f, 2.0f) * std::max(prox, 0.25f) * cfg.explosionSplash;
+				PushImpulse({ e.x, e.y, std::min(r * 0.5f, 120.0f), -8.0f * prox * cfg.explosionSplash, r, depth, ring });
+				log::info("explosion splash: blast radius {:.0f}, {:.0f} units above water, crater r {:.0f} depth {:.0f}, ring waves {:.0f}", blast, above, r, depth, ring);
 			}
 		}
 

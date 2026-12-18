@@ -130,6 +130,10 @@ namespace wp
 		splashesEnabled = ReadB("Splashes", "Enabled", splashesEnabled);
 		bulletSplash = ReadF("Splashes", "BulletStrength", bulletSplash);
 		explosionSplash = ReadF("Splashes", "ExplosionStrength", explosionSplash);
+		explosionWaveHeight = ReadF("Splashes", "ExplosionWaveHeight", explosionWaveHeight);
+		explosionWaveSpeed = ReadF("Splashes", "ExplosionWaveSpeed", explosionWaveSpeed);
+		explosionWavelength = ReadF("Splashes", "ExplosionWavelength", explosionWavelength);
+		explosionWaveFade = ReadF("Splashes", "ExplosionWaveFade", explosionWaveFade);
 		depthColorStrength = ReadF("Look", "DepthColorStrength", depthColorStrength);
 		depthScale = ReadF("Look", "DepthScale", depthScale);
 		auto readRGB = [&](const char* a_key, float (&a_out)[3]) {

@@ -68,6 +68,10 @@ namespace wp
 		bool  splashesEnabled{ true };
 		float bulletSplash{ 1.0f };
 		float explosionSplash{ 1.0f };
+		float explosionWaveHeight{ 70.0f };   // ring height for a grenade-sized blast (units)
+		float explosionWaveSpeed{ 260.0f };   // units per second
+		float explosionWavelength{ 300.0f };  // distance between crests (units)
+		float explosionWaveFade{ 4.0f };      // seconds for the rings to fade to ~1/3
 
 		// [Look] depth colour
 		float depthColorStrength{ 0.8f };
