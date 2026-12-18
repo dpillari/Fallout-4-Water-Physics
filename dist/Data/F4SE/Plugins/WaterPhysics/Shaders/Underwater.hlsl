@@ -78,7 +78,11 @@ float4 main(float4 pos : SV_Position, float2 uv : TEXCOORD0) : SV_Target
 
 	const float  t      = wpParams.z;
 	const float  waterZ = wpUnder.x;
-	const float3 cam    = cb12[35].xyz;
+	// The game draws relative to a reference point (cb12[35]) near the camera; the eye itself is
+	// where the inverse projection sends the clip-space point (0,0,1,0).
+	const float4 eyeH   = float4(cb12[20].z, cb12[21].z, cb12[22].z, cb12[23].z);
+	const float3 eyeRel = abs(eyeH.w) > 1e-6 ? eyeH.xyz / eyeH.w : 0.0;
+	const float3 cam    = cb12[35].xyz + (all(abs(eyeRel) < 1000.0) ? eyeRel : 0.0);  // eye in world space
 	const int    debugView = (int)wpSunC.w;
 
 	// Refraction wobble instead of blur: the whole view wavers.
@@ -93,8 +97,8 @@ float4 main(float4 pos : SV_Position, float2 uv : TEXCOORD0) : SV_Target
 	const float  eLin = 1.0 - dRaw;
 	const float  linD = (eLin > 0.00001) ? cb2[2].w / (eLin * cb2[2].z + cb2[2].y) : 1e5;
 	const float  fogD = (!sky && linD > 0.0 && linD < 1e6) ? linD : 1e5;
-	const float3 fwd  = normalize(Unproject(float2(0.5, 0.5), 0.5));
-	const float3 dir  = normalize(Unproject(suv, max(dRaw, 0.5)));
+	const float3 fwd  = normalize(Unproject(float2(0.5, 0.5), 0.9) - eyeRel);
+	const float3 dir  = normalize(Unproject(suv, 0.9) - eyeRel);
 	const float  dist = fogD / max(dot(dir, fwd), 0.05);  // view depth -> distance along the ray
 	const float3 rel  = dir * dist;
 	const float3 P    = cam + rel;
@@ -176,7 +180,7 @@ float4 main(float4 pos : SV_Position, float2 uv : TEXCOORD0) : SV_Target
 		}
 		acc /= steps;
 		const float phase = 0.5 + 3.0 * pow(saturate(dot(dir, sunW)), 3.0);
-		col.rgb += fogCol * sunTint * (wpUnder2.y * 40.0 * acc * phase);
+		col.rgb += fogCol * sunTint * (wpUnder2.y * 13.0 * acc * phase);
 	}
 
 	// ---- bubbles: small silvery spheres (total internal reflection makes their rims bright) ----
