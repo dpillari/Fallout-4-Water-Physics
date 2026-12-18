@@ -28,6 +28,14 @@ namespace wp::game
 		float ringHeight{ 0.0f };                         // explosion: height of the outward ring waves (units)
 	};
 
+	struct SunInfo
+	{
+		float dir[3]{ 0, 0, 1 };    // world direction towards the sun
+		float color[3]{ 1, 1, 1 };  // sunlight colour x strength (0 at night)
+		bool  valid{ false };
+	};
+	bool GetSun(SunInfo& a_out);  // updated on the main thread each frame
+
 	void Install();
 	void QueueMainThreadUpdate();  // call once per frame (any thread): NPC wakes on the main thread
 	int  ActorsInWater();

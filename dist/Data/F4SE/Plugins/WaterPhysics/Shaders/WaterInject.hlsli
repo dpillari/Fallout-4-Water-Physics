@@ -36,6 +36,8 @@ cbuffer WaterPhysicsCB : register(WP_CB_REG)
 	float4 wpUnderFog;  // underwater water colour rgb, how much of the game's own fog colour to keep
 	float4 wpUnder2;    // underwater: caustic strength, god ray strength, distortion, bubble count
 	float4 wpBubbles[32]; // bubble world position xyz, radius
+	float4 wpSunW;      // sun direction in world space (towards the sun), valid (0/1)
+	float4 wpSunC;      // sunlight colour x strength
 };
 
 // Per-pixel values handed from the normal hook to the end-of-shader effects.

@@ -55,6 +55,7 @@ float3 Unproject(float2 uv, float d)
 // lighting space; cb12[0..2] is the world -> lighting-space rotation, so apply its transpose.
 float3 SunWorld()
 {
+	if (wpSunW.w > 0.0) return normalize(wpSunW.xyz);  // from the game's sky (preferred)
 	const float3 s = wpSunDir.xyz;
 	float3 w = cb12[0].xyz * s.x + cb12[1].xyz * s.y + cb12[2].xyz * s.z;
 	const float l = length(w);
@@ -80,9 +81,9 @@ float4 main(float4 pos : SV_Position, float2 uv : TEXCOORD0) : SV_Target
 	const float3 cam    = cb12[35].xyz;
 
 	// Refraction wobble instead of blur: the whole view gently wavers.
-	const float2 wob = float2(sin(uv.y * 38.0 + t * 1.7) + sin((uv.x + uv.y) * 23.0 - t * 1.3),
-	                          cos(uv.x * 31.0 - t * 1.5) + sin((uv.x - uv.y) * 27.0 + t * 1.1));
-	const float2 suv = clamp(uv + wob * wpUnder2.z * 0.0012, 0.001, 0.999);
+	const float2 wob = float2(sin(uv.y * 17.0 + t * 1.3) + 0.8 * sin((uv.x + uv.y) * 11.0 - t * 0.9) + 0.45 * sin(uv.y * 43.0 - uv.x * 9.0 + t * 2.3),
+	                          cos(uv.x * 14.0 - t * 1.1) + 0.8 * sin((uv.x - uv.y) * 13.0 + t * 0.8) + 0.45 * cos(uv.x * 39.0 + uv.y * 7.0 - t * 2.1));
+	const float2 suv = clamp(uv + wob * wpUnder2.z * 0.0035, 0.001, 0.999);
 
 	const float  dRaw = t2.SampleLevel(s2, suv, 0).x;
 	const bool   sky  = dRaw >= 0.99999;
@@ -94,9 +95,9 @@ float4 main(float4 pos : SV_Position, float2 uv : TEXCOORD0) : SV_Target
 	float4       col  = t0.SampleLevel(s0, suv, 0);
 
 	const float3 sunW = SunWorld();
-	const float  m    = max(max(wpSunCol.r, wpSunCol.g), wpSunCol.b) * max(wpSunDir.w, 0.0);
-	const float3 sunTint = (m > 1e-4 ? wpSunCol.rgb / max(max(wpSunCol.r, wpSunCol.g), max(wpSunCol.b, 1e-4)) : 0.0) *
-	                       saturate(m) * smoothstep(0.02, 0.25, sunW.z);
+	const float3 sunRGB = wpSunW.w > 0.0 ? max(wpSunC.rgb, 0.0) : max(wpSunCol.rgb, 0.0) * max(wpSunDir.w, 0.0);
+	const float  m      = max(max(sunRGB.r, sunRGB.g), sunRGB.b);
+	const float3 sunTint = (m > 1e-4 ? sunRGB / m : 0.0) * saturate(m * 1.5) * smoothstep(0.02, 0.2, sunW.z);
 	const float2 lean = sunW.xy / max(sunW.z, 0.25);  // horizontal shift per unit of height, towards the sun
 
 	// ---- caustics on everything under the surface (floor, rocks, arms, NPCs) ----
@@ -141,7 +142,7 @@ float4 main(float4 pos : SV_Position, float2 uv : TEXCOORD0) : SV_Target
 		}
 		acc /= steps;
 		const float phase = 0.35 + 2.0 * pow(saturate(dot(dir, sunW)), 4.0);
-		col.rgb += fogCol * sunTint * (wpUnder2.y * 2.5 * acc * phase);
+		col.rgb += fogCol * sunTint * (wpUnder2.y * 6.0 * acc * phase);
 	}
 
 	// ---- bubbles: small silvery spheres (total internal reflection makes their rims bright) ----

@@ -50,6 +50,8 @@ namespace wp::render
 			float underFog[4];   // colour rgb, game colour blend
 			float under2[4];     // caustics, god rays, distortion, bubble count
 			float bubbles[32][4];  // world xyz, radius
+			float sunW[4];         // world sun direction, valid
+			float sunC[4];         // sun colour x strength
 		};
 
 		struct Blast { float x, y, start, height; };
@@ -185,6 +187,13 @@ namespace wp::render
 			d.caustic[1] = cfg.causticScale;
 			d.caustic[2] = cfg.causticFadeDepth;
 			d.caustic[3] = cfg.causticMaxDistance;
+			if (game::SunInfo s; game::GetSun(s)) {
+				for (int i = 0; i < 3; ++i) {
+					d.sunW[i] = s.dir[i];
+					d.sunC[i] = s.color[i];
+				}
+				d.sunW[3] = 1.0f;
+			}
 			d.under[0] = g_underWaterZ;
 			d.under[1] = (cfg.underwaterEnabled && g_underActive) ? 1.0f : 0.0f;
 			d.under[2] = cfg.underwaterClarity;
@@ -272,15 +281,15 @@ namespace wp::render
 				}
 			};
 			if (g_underActive && a_cfg.underwaterBubbles) {
-				if (!wasActive) spawn(p.x, p.y, headZ - 40.0f, 90.0f, 40, 1.0f, 5.0f);  // diving in
+				if (!wasActive) spawn(p.x, p.y, headZ - 40.0f, 110.0f, 48, 2.0f, 9.0f);  // diving in
 				g_breathTimer -= dt;
 				if (g_breathTimer <= 0.0f) {  // breathing out every few seconds
-					g_breathTimer = 3.0f + 2.0f * u(g_rng);
-					spawn(p.x, p.y, headZ + 5.0f, 12.0f, 8 + static_cast<int>(u(g_rng) * 8.0f), 0.8f, 3.5f);
+					g_breathTimer = 2.5f + 1.5f * u(g_rng);
+					spawn(p.x, p.y, headZ + 5.0f, 16.0f, 10 + static_cast<int>(u(g_rng) * 8.0f), 1.5f, 6.0f);
 				}
 				if (g_havePlayer) {  // a trail while swimming
 					const float sp = std::hypot(p.x - g_lastPlayer.x, p.y - g_lastPlayer.y) / dt;
-					if (sp > 60.0f && u(g_rng) < std::min(sp / 1500.0f, 0.5f)) spawn(p.x, p.y, p.z + a_cfg.headHeight * 0.5f, 50.0f, 1, 0.6f, 2.0f);
+					if (sp > 60.0f && u(g_rng) < std::min(sp / 1500.0f, 0.5f)) spawn(p.x, p.y, p.z + a_cfg.headHeight * 0.5f, 60.0f, 2, 1.2f, 4.0f);
 				}
 			}
 			// Rise (bigger = faster), wobble, grow a little; pop at the surface.
@@ -721,8 +730,11 @@ namespace wp::render
 
 	std::string UnderwaterStatus()
 	{
-		return std::format("underwater: {} (surface {:.0f}) passes={} bubbles={}", g_underActive ? "yes" : "no", g_underWaterZ,
-			g_underDraws.exchange(0), g_bubbles.size());
+		game::SunInfo s;
+		const bool    sun = game::GetSun(s);
+		return std::format("underwater: {} (surface {:.0f}) passes={} bubbles={} | sun {}", g_underActive ? "yes" : "no", g_underWaterZ,
+			g_underDraws.exchange(0), g_bubbles.size(),
+			sun ? std::format("dir {:.2f} {:.2f} {:.2f} colour {:.2f} {:.2f} {:.2f}", s.dir[0], s.dir[1], s.dir[2], s.color[0], s.color[1], s.color[2]) : std::string("not found"));
 	}
 
 	void ReloadShaders()

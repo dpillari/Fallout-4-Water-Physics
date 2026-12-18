@@ -38,9 +38,50 @@ namespace wp::game
 		// NPCs and creatures near the player push water like the player does.
 		void ProcessExplosions();
 
+		// ---- Sun: direction from the sky's sun disc, colour/strength from its light ----
+		std::mutex g_sunMutex;
+		SunInfo    g_sun;
+
+		bool ReadSun(SunInfo* a_out)
+		{
+			__try {
+				auto* sky = RE::Sky::GetSingleton();
+				if (!sky || !sky->sun || !sky->root) return false;
+				auto* node = sky->sun->sunBaseNode.get();
+				if (!node) return false;
+				const auto& sp = node->GetWorldTranslate();
+				const auto& rp = sky->root->GetWorldTranslate();  // the sky dome follows the camera
+				float dx = sp.x - rp.x, dy = sp.y - rp.y, dz = sp.z - rp.z;
+				const float len = std::sqrt(dx * dx + dy * dy + dz * dz);
+				if (!(len > 1.0f) || !std::isfinite(len)) return false;
+				a_out->dir[0] = dx / len;
+				a_out->dir[1] = dy / len;
+				a_out->dir[2] = dz / len;
+				a_out->color[0] = a_out->color[1] = a_out->color[2] = 1.0f;
+				if (auto* lp = sky->sun->light.get()) {
+					auto* light = reinterpret_cast<RE::NiLight*>(lp);  // NiDirectionalLight derives from NiLight
+					const float k = std::isfinite(light->dimmer) ? std::clamp(light->dimmer, 0.0f, 4.0f) : 1.0f;
+					a_out->color[0] = light->diff.r * k;
+					a_out->color[1] = light->diff.g * k;
+					a_out->color[2] = light->diff.b * k;
+				}
+				a_out->valid = true;
+				return true;
+			} __except (1) {
+				return false;
+			}
+		}
+
 		void MainThreadUpdate()
 		{
 			g_taskPending = false;
+			{
+				SunInfo s{};
+				if (ReadSun(&s)) {
+					std::lock_guard l(g_sunMutex);
+					g_sun = s;
+				}
+			}
 			ProcessExplosions();
 			const auto& cfg = Config::Get();
 			if (!cfg.actorsEnabled) {
@@ -263,6 +304,13 @@ namespace wp::game
 	{
 		std::lock_guard l(g_qMutex);
 		g_moves.push_back(a_m);
+	}
+
+	bool GetSun(SunInfo& a_out)
+	{
+		std::lock_guard l(g_sunMutex);
+		a_out = g_sun;
+		return g_sun.valid;
 	}
 
 	void PushImpulse(const Impulse& a_i)
