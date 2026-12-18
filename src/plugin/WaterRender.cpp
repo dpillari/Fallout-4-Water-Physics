@@ -217,19 +217,19 @@ namespace wp::render
 			d.under2[2] = cfg.underwaterDistortion;
 			{
 				// The 64 bubbles nearest the player.
-				std::vector<const Bubble*> near;
-				near.reserve(g_bubbles.size());
-				for (const auto& b : g_bubbles) near.push_back(&b);
+				std::vector<const Bubble*> closest;
+				closest.reserve(g_bubbles.size());
+				for (const auto& b : g_bubbles) closest.push_back(&b);
 				Vec3 pp{};
-				if (game::GetPlayerPosition(pp) && near.size() > 64) {
-					std::nth_element(near.begin(), near.begin() + 64, near.end(), [&](const Bubble* a, const Bubble* b) {
+				if (game::GetPlayerPosition(pp) && closest.size() > 64) {
+					std::nth_element(closest.begin(), closest.begin() + 64, closest.end(), [&](const Bubble* a, const Bubble* b) {
 						return std::hypot(a->x - pp.x, a->y - pp.y, a->z - pp.z) < std::hypot(b->x - pp.x, b->y - pp.y, b->z - pp.z);
 					});
 				}
-				const int nb = cfg.underwaterBubbles ? static_cast<int>(std::min<std::size_t>(near.size(), 64)) : 0;
+				const int nb = cfg.underwaterBubbles ? static_cast<int>(std::min<std::size_t>(closest.size(), 64)) : 0;
 				d.under2[3] = static_cast<float>(nb);
 				for (int i = 0; i < nb; ++i) {
-					const auto& b = *near[i];
+					const auto& b = *closest[i];
 					d.bubbles[i][0] = b.x;
 					d.bubbles[i][1] = b.y;
 					d.bubbles[i][2] = b.z;
