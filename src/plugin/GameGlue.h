@@ -35,7 +35,8 @@ namespace wp::game
 		bool  valid{ false };
 	};
 	bool GetSun(SunInfo& a_out);  // updated on the main thread each frame
-	bool GetPlayerWaterHeight(float& a_out);  // the game's water surface at the player (none = no water)
+	bool        GetPlayerWaterHeight(float& a_out);
+	std::string PlayerWaterDebug();  // the game's water surface at the player (none = no water)
 
 	void Install();
 	void QueueMainThreadUpdate();  // call once per frame (any thread): NPC wakes on the main thread

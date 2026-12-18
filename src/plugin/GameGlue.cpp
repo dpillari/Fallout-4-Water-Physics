@@ -75,13 +75,24 @@ namespace wp::game
 		// The game's own water surface for the player (what "is in water" uses).
 		std::atomic<float> g_playerWaterZ{ -1.0e9f };
 
+		std::atomic<float> g_dbgField{ 0.0f };
+		std::atomic<int>   g_dbgHasType{ -1 };
+
+		// The player's loaded data holds the water surface the game uses for it and the
+		// water type it is in (none when not near water).
 		bool ReadPlayerWater(float* a_out)
 		{
 			__try {
 				auto* player = RE::PlayerCharacter::GetSingleton();
-				if (!player) return false;
-				const float h = player->GetRelevantWaterHeight();
-				if (!std::isfinite(h) || h < -1.0e6f || h > 1.0e6f) return false;
+				if (!player || !player->loadedData) {
+					g_dbgHasType = -1;
+					return false;
+				}
+				const float h = player->loadedData->relevantWaterHeight;
+				const bool  type = player->loadedData->currentWaterType != nullptr;
+				g_dbgField = h;
+				g_dbgHasType = type ? 1 : 0;
+				if (!type || !std::isfinite(h) || h < -1.0e6f || h > 1.0e6f) return false;
 				*a_out = h;
 				return true;
 			} __except (1) {
@@ -325,6 +336,13 @@ namespace wp::game
 	{
 		std::lock_guard l(g_qMutex);
 		g_moves.push_back(a_m);
+	}
+
+	std::string PlayerWaterDebug()
+	{
+		const int t = g_dbgHasType.load();
+		return t < 0 ? std::string("game water: n/a") :
+		               std::format("game water: {:.0f} ({})", g_dbgField.load(), t ? "in water type" : "no water type");
 	}
 
 	bool GetPlayerWaterHeight(float& a_out)

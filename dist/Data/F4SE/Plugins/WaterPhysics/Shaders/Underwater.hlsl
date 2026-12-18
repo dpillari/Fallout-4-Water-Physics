@@ -79,8 +79,9 @@ float4 main(float4 pos : SV_Position, float2 uv : TEXCOORD0) : SV_Target
 	const float  t      = wpParams.z;
 	const float  waterZ = wpUnder.x;
 	const float3 cam    = cb12[35].xyz;
+	const int    debugView = (int)wpSunC.w;
 
-	// Refraction wobble instead of blur: the whole view gently wavers.
+	// Refraction wobble instead of blur: the whole view wavers.
 	const float2 wob = float2(sin(uv.y * 17.0 + t * 1.3) + 0.8 * sin((uv.x + uv.y) * 11.0 - t * 0.9) + 0.45 * sin(uv.y * 43.0 - uv.x * 9.0 + t * 2.3),
 	                          cos(uv.x * 14.0 - t * 1.1) + 0.8 * sin((uv.x - uv.y) * 13.0 + t * 0.8) + 0.45 * cos(uv.x * 39.0 + uv.y * 7.0 - t * 2.1));
 	const float2 suv = clamp(uv + wob * wpUnder2.z * 0.0035, 0.001, 0.999);
@@ -99,13 +100,27 @@ float4 main(float4 pos : SV_Position, float2 uv : TEXCOORD0) : SV_Target
 	const float3 P    = cam + rel;
 	float4       col  = t0.SampleLevel(s0, suv, 0);
 
+	// Where the view ray leaves the water through the surface (looking up), if before the scene.
+	const float tS      = dir.z > 0.0005 ? max(waterZ - cam.z, 0.0) / dir.z : 1e9;
+	const bool  surface = tS < dist + 40.0;
+	const float pathLen = surface ? tS : dist;  // distance travelled through water
+
 	const float3 sunW = SunWorld();
 	const float3 sunRGB = wpSunW.w > 0.0 ? max(wpSunC.rgb, 0.0) : max(wpSunCol.rgb, 0.0) * max(wpSunDir.w, 0.0);
 	const float  m      = max(max(sunRGB.r, sunRGB.g), sunRGB.b);
 	const float3 sunTint = (m > 1e-4 ? sunRGB / m : 0.0) * saturate(m * 1.5) * smoothstep(0.02, 0.2, sunW.z);
 	const float2 lean = sunW.xy / max(sunW.z, 0.25);  // horizontal shift per unit of height, towards the sun
 
-	// ---- caustics on everything under the surface (floor, rocks, arms, NPCs) ----
+	// ---- water colour: brightness follows the game's own underwater fog (exposure, time of
+	// day, each water body's mood); hue from [Underwater] Color.
+	const float3 lumW    = float3(0.299, 0.587, 0.114);
+	const float3 gameFog = max(cb2[4].rgb, 0.0);
+	const float  gameLum = max(dot(gameFog, lumW), 1e-4);
+	const float3 ours    = wpUnderFog.rgb * (gameLum / max(dot(wpUnderFog.rgb, lumW), 1e-4)) * wpUnder.w;
+	float3 fogCol = lerp(ours, gameFog, saturate(wpUnderFog.w));
+	fogCol *= lerp(1.0, 0.55, saturate((waterZ - cam.z) / 2500.0));  // darker the deeper you dive
+
+	// ---- caustics on everything under the surface (floor, rocks, you, NPCs) ----
 	float3 N = normalize(cross(ddx(rel), ddy(rel)));
 	N = dot(N, dir) > 0.0 ? -N : N;
 	const float below = max(waterZ - P.z, 0.0);
@@ -114,29 +129,42 @@ float4 main(float4 pos : SV_Position, float2 uv : TEXCOORD0) : SV_Target
 	const float  c2   = WP_CausticLayer(cp * 0.83 + float2(-0.08, 0.05) * t + 17.3, t * 1.1);
 	float        I    = 0.5 * (c1 + c2) + c1 * c2;
 	I = lerp(0.35, I, saturate(1.5 - length(fwidth(cp)) * 2.0));
-	const float cFade = (sky ? 0.0 : 1.5) * smoothstep(0.0, 8.0, below) * exp(-below / max(wpCaustic.z * 5.0, 1.0)) *
-	                    saturate(1.0 - dist / max(wpCaustic.w, 1.0)) * saturate(dot(N, sunW) * 1.5 + 0.1);
-	col.rgb *= max(1.0 + wpUnder2.x * cFade * (I * 1.8 - 0.15) * sunTint, 0.0);
+	const float cFade = ((sky || surface) ? 0.0 : 1.0) * smoothstep(0.0, 8.0, below) * exp(-below / max(wpCaustic.z * 5.0, 1.0)) *
+	                    saturate(1.0 - dist / max(wpCaustic.w, 1.0)) * saturate(0.35 + 0.65 * max(N.z, 0.0));
+	const float cLight = wpUnder2.x * cFade * max(I * 1.8 - 0.2, 0.0);
+	// Light adds to dark surfaces as well as brightening lit ones.
+	col.rgb = col.rgb * (1.0 + 1.5 * cLight * sunTint) + fogCol * sunTint * (2.5 * cLight);
 
-	// ---- water colour: brightness follows the game's own underwater fog (so exposure, time
-	// of day and each water body's mood stay right); hue from [Underwater] FogColor.
-	const float3 lumW    = float3(0.299, 0.587, 0.114);
-	const float3 gameFog = max(cb2[4].rgb, 0.0);
-	const float  gameLum = max(dot(gameFog, lumW), 1e-4);
-	const float3 ours    = wpUnderFog.rgb * (gameLum / max(dot(wpUnderFog.rgb, lumW), 1e-4)) * wpUnder.w;
-	float3 fogCol = lerp(ours, gameFog, saturate(wpUnderFog.w));
-	fogCol *= lerp(1.0, 0.55, saturate((waterZ - cam.z) / 2500.0));  // darker the deeper you dive
+	// ---- looking up at the surface: Snell's window ----
+	// Within ~48 degrees of straight up the outside world shows through (wavy, bright);
+	// beyond that the surface is a mirror of the dark water below (total internal reflection).
+	if (surface) {
+		const float2 hitXY = cam.xy + dir.xy * tS;
+		const float2 sl    = WP_Slope(hitXY);
+		const float3 n     = normalize(float3(-sl, 1.0));
+		const float  cosI  = saturate(dot(dir, n));
+		const float  sinT  = 1.333 * sqrt(saturate(1.0 - cosI * cosI));
+		const float  win   = 1.0 - smoothstep(0.88, 1.0, sinT);
+		const float2 ruv   = clamp(suv + sl * 0.06, 0.001, 0.999);
+		float3 through     = t0.SampleLevel(s0, ruv, 0).rgb;
+		const float3 outDir = refract(dir, -n, 1.333);
+		const float  sunGlow = pow(saturate(dot(outDir, sunW)), 400.0) * 30.0 + pow(saturate(dot(outDir, sunW)), 20.0) * 1.5;
+		through = through * 1.1 + (sunTint + 0.2) * sunGlow * gameLum * 4.0;
+		const float3 mirror = fogCol * (0.7 + 0.3 * saturate(1.0 - cosI));  // reflection of the deep water
+		// A bright rim at the edge of the window.
+		const float  rim = smoothstep(0.75, 0.95, sinT) * win;
+		col.rgb = lerp(mirror, through + fogCol * rim * 1.5, win);
+	}
 
-	// Red is absorbed first, then green: distant things turn blue-green, then fade out.
-	// Beyond ~2.5x Clarity everything is lost in the murk.
+	// ---- absorption along the path through water: red goes first, then green ----
 	const float3 absorb = float3(2.2, 1.0, 0.8) / max(wpUnder.z, 50.0);
-	const float3 T = exp(-absorb * fogD) * (1.0 - smoothstep(1.2, 2.5, fogD / max(wpUnder.z, 50.0)));
+	const float3 T = exp(-absorb * pathLen) * (1.0 - smoothstep(1.2, 2.5, pathLen / max(wpUnder.z, 50.0)));
 	col.rgb = col.rgb * T + fogCol * (1.0 - T);
 
 	// ---- god rays: march the view ray, light where the moving beam pattern projects ----
 	if (wpUnder2.y > 0.0 && max(sunTint.r, max(sunTint.g, sunTint.b)) > 0.001) {
-		const int   steps = 20;
-		const float maxL  = min(dist, 2.5 * wpUnder.z);
+		const int   steps = 24;
+		const float maxL  = min(pathLen, 2.5 * wpUnder.z);
 		const float jit   = frac(52.9829189 * frac(dot(pos.xy, float2(0.06711056, 0.00583715))));
 		float acc = 0.0;
 		[loop] for (int i = 0; i < steps; ++i) {
@@ -144,19 +172,19 @@ float4 main(float4 pos : SV_Position, float2 uv : TEXCOORD0) : SV_Target
 			const float3 X = cam + dir * s;
 			const float  h = waterZ - X.z;
 			if (h <= 0.0) continue;
-			acc += Beam((X.xy + lean * h) / 70.0, t) * exp(-s * absorb.g) * exp(-h / max(wpCaustic.z * 4.0, 1.0));
+			acc += Beam((X.xy + lean * h) / 90.0, t) * exp(-s * absorb.g) * exp(-h / max(wpCaustic.z * 6.0, 1.0));
 		}
 		acc /= steps;
-		const float phase = 0.35 + 2.0 * pow(saturate(dot(dir, sunW)), 4.0);
-		col.rgb += fogCol * sunTint * (wpUnder2.y * 18.0 * acc * phase);
+		const float phase = 0.5 + 3.0 * pow(saturate(dot(dir, sunW)), 3.0);
+		col.rgb += fogCol * sunTint * (wpUnder2.y * 40.0 * acc * phase);
 	}
 
 	// ---- bubbles: small silvery spheres (total internal reflection makes their rims bright) ----
-	float  tBest = dist;
+	float  tBest = pathLen;
 	float3 nBest = 0;
 	float  rBest = 0;
 	const int nb = (int)wpUnder2.w;
-	[loop] for (int k = 0; k < nb && k < 32; ++k) {
+	[loop] for (int k = 0; k < nb && k < 64; ++k) {
 		const float4 B  = wpBubbles[k];
 		const float3 oc = cam - B.xyz;
 		const float  b  = dot(oc, dir);
@@ -173,12 +201,17 @@ float4 main(float4 pos : SV_Position, float2 uv : TEXCOORD0) : SV_Target
 		const float  facing = saturate(dot(-dir, nBest));
 		const float  rim    = pow(1.0 - facing, 2.5);
 		const float  spec   = pow(saturate(dot(reflect(dir, nBest), sunW)), 60.0);
-		// Lens: the bubble shows a slightly shifted, brighter view of what's behind it.
+		const float3 Tb     = exp(-absorb * tBest);
 		const float2 luv    = clamp(suv + nBest.xy * 0.006 * saturate(rBest * 40.0 / tBest), 0.001, 0.999);
 		const float3 behind = t0.SampleLevel(s0, luv, 0).rgb * T + fogCol * (1.0 - T);
 		float3 bub = lerp(behind * 1.15, fogCol * 3.0 + gameLum * 2.0, rim * 0.85);
 		bub += (sunTint + 0.3) * spec * gameLum * 25.0;
+		bub = bub * Tb + fogCol * (1.0 - Tb);
 		col.rgb = lerp(col.rgb, bub, saturate(0.35 + 0.65 * rim + spec));
 	}
+
+	// ---- troubleshooting views ([Underwater] Debug) ----
+	if (debugView == 1) return float4(cLight.xxx * sunTint + (surface ? float3(0, 0, 0.3) : 0.0), 1.0);
+	if (debugView == 2) return float4(frac(below / 200.0), saturate(dist / 4000.0), surface ? 1.0 : 0.0, 1.0);
 	return col;
 }

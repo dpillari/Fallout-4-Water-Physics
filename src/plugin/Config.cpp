@@ -162,6 +162,7 @@ namespace wp
 		underwaterDistortion = ReadF("Underwater", "Distortion", underwaterDistortion);
 		underwaterBubbles = ReadB("Underwater", "Bubbles", underwaterBubbles);
 		headHeight = ReadF("Underwater", "HeadHeight", headHeight);
+		underwaterDebug = ReadI("Underwater", "Debug", underwaterDebug);
 
 		actorsEnabled = ReadB("Actors", "Enabled", actorsEnabled);
 		actorMaxDistance = ReadF("Actors", "MaxDistance", actorMaxDistance);
