@@ -140,8 +140,8 @@ namespace wp
 		causticMaxDistance = ReadF("Caustics", "MaxDistance", causticMaxDistance);
 		depthColorStrength = ReadF("Look", "DepthColorStrength", depthColorStrength);
 		depthScale = ReadF("Look", "DepthScale", depthScale);
-		auto readRGB = [&](const char* a_key, float (&a_out)[3]) {
-			std::stringstream ss(ReadStr("Look", a_key, ""));
+		auto readRGB = [&](const char* a_key, float (&a_out)[3], const char* a_sec = "Look") {
+			std::stringstream ss(ReadStr(a_sec, a_key, ""));
 			std::string tok;
 			for (int i = 0; i < 3 && std::getline(ss, tok, ','); ++i) {
 				try { a_out[i] = std::stof(tok); } catch (...) {}
@@ -149,6 +149,19 @@ namespace wp
 		};
 		readRGB("ShallowTint", shallowTint);
 		readRGB("DeepTint", deepTint);
+
+		underwaterEnabled = ReadB("Underwater", "Enabled", underwaterEnabled);
+		if (const auto h = ParseHash(ReadStr("Underwater", "UnderwaterPassShader", ""))) underwaterBlendPS = h;
+		if (ReadStr("Underwater", "HideShaders", "?") != "?") underwaterHidePS = ReadHashList("Underwater", "HideShaders");  // empty = hide nothing
+		underwaterClarity = ReadF("Underwater", "Clarity", underwaterClarity);
+		underwaterBrightness = ReadF("Underwater", "Brightness", underwaterBrightness);
+		readRGB("Color", underwaterColor, "Underwater");
+		underwaterGameFogBlend = ReadF("Underwater", "GameColorBlend", underwaterGameFogBlend);
+		underwaterCaustics = ReadF("Underwater", "Caustics", underwaterCaustics);
+		underwaterGodRays = ReadF("Underwater", "GodRays", underwaterGodRays);
+		underwaterDistortion = ReadF("Underwater", "Distortion", underwaterDistortion);
+		underwaterBubbles = ReadB("Underwater", "Bubbles", underwaterBubbles);
+		headHeight = ReadF("Underwater", "HeadHeight", headHeight);
 
 		actorsEnabled = ReadB("Actors", "Enabled", actorsEnabled);
 		actorMaxDistance = ReadF("Actors", "MaxDistance", actorMaxDistance);

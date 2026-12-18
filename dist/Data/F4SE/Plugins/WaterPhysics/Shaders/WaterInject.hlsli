@@ -32,6 +32,10 @@ cbuffer WaterPhysicsCB : register(WP_CB_REG)
 	float4 wpBlast;   // explosion rings: speed (units/s), wavelength, fade time (s), active count
 	float4 wpBlasts[8]; // per explosion: world x, world y, start time, wave height (units)
 	float4 wpCaustic;   // caustics: strength, pattern size (units), fade depth (units), max distance
+	float4 wpUnder;     // underwater: water height above the camera, active (0/1), clarity (units), brightness
+	float4 wpUnderFog;  // underwater water colour rgb, how much of the game's own fog colour to keep
+	float4 wpUnder2;    // underwater: caustic strength, god ray strength, distortion, bubble count
+	float4 wpBubbles[32]; // bubble world position xyz, radius
 };
 
 // Per-pixel values handed from the normal hook to the end-of-shader effects.

@@ -34,6 +34,10 @@ jobs:
               if ($LASTEXITCODE -ne 0) { $failed++; Write-Host "::error file=$($f.Name)::[$($j[1])] $out" } else { $ok++ }
             }
           }
+          $uw = "dist/Data/F4SE/Plugins/WaterPhysics/Shaders/Underwater.hlsl"
+          $out = & $fxc.FullName /nologo /T ps_5_0 /E main /O3 /D WP_SRV_REG=t64 /D WP_SRV2_REG=t65 /D WP_CB_REG=b11 /Fo "$env:RUNNER_TEMP\check.cso" $uw 2>&1
+          Write-Host "Underwater.hlsl: $out"
+          if ($LASTEXITCODE -ne 0) { $failed++; Write-Host "::error file=Underwater.hlsl::$out" } else { $ok++ }
           Write-Host "$ok compiled, $failed failed"
           if ($failed -gt 0) { exit 1 }
 

@@ -501,6 +501,7 @@ namespace wp::d3d
 			ID3D11DeviceContext* ctx{};
 			bool                 skip{ false };
 			bool                 injected{ false };
+			bool                 underwater{ false };
 			render::Restore      restore;
 		};
 
@@ -518,6 +519,18 @@ namespace wp::d3d
 			}
 
 			const auto& cfg = Config::Get();
+
+			// Underwater: hide the game's fog quad and replace its blur/fog pass with ours.
+			if (!a_s.skip && cfg.underwaterEnabled && g_injectOn && cfg.injectEnabled && st.ps) {
+				if (cfg.underwaterHidePS.contains(st.ps)) {
+					if (render::UnderwaterReady()) a_s.skip = true;
+				} else if (st.ps == cfg.underwaterBlendPS) {
+					const auto f = g_frames.load();
+					if (g_lastSimFrame.exchange(f) != f) render::Frame(a_s.ctx);  // even with no water surface on screen
+					a_s.underwater = render::BindUnderwater(a_s.ctx, st.psPtr, a_s.restore);
+				}
+			}
+
 			const bool  water = cfg.waterPS.contains(st.ps) || cfg.waterVS.contains(st.vs);
 			++g_draws;
 			if (water) ++g_waterDraws;
@@ -544,6 +557,7 @@ namespace wp::d3d
 		void EndDraw(DrawScope& a_s)
 		{
 			if (a_s.injected) render::AfterWaterDraw(a_s.ctx, a_s.restore);
+			if (a_s.underwater) render::AfterUnderwater(a_s.ctx, a_s.restore);
 		}
 
 		// ------------------------------------------------------------------
@@ -732,6 +746,7 @@ namespace wp::d3d
 			for (float h : render::DetectedWaterHeights()) planes += std::format("{}{:.0f}", planes.empty() ? "" : ",", h);
 			log::info("water planes on screen (world z): [{}] | player water height used: {:.0f} | NPCs in water: {}", planes,
 				havePlayer ? game::GetWaterHeight(p, cfg.waterZ) : 0.0f, game::ActorsInWater());
+			log::info("{}", render::UnderwaterStatus());
 			log::info("status: frames={} draws={} shader-binds={} | shaders seen={} (unique {}) | water shaders created by game: VS {}/{} PS {}/{} | "
 					  "water binds={} water draws={} injected={} tessellated={} | replacements ready VS {} PS {} tess {} | inject={} | player {}",
 				g_frames.load(), g_draws.exchange(0), g_shaderSets.exchange(0), g_shadersCreated.load(), recorded, waterVSKnown, cfg.waterVS.size(),

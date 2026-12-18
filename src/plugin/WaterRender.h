@@ -9,6 +9,7 @@
 #include <cstdint>
 #include <cstddef>
 #include <memory>
+#include <string>
 #include <vector>
 
 namespace wp::render
@@ -19,6 +20,8 @@ namespace wp::render
 		ID3D11ShaderResourceView* psSRV[2]{};
 		ID3D11Buffer*             vsCB{};
 		ID3D11Buffer*             psCB{};
+		ID3D11Buffer*             sunCB{};
+		bool                      underwater{ false };
 		ID3D11VertexShader*       origVS{};
 		ID3D11PixelShader*        origPS{};
 		bool                      swappedVS{ false };
@@ -43,6 +46,12 @@ namespace wp::render
 	bool BindForWaterDraw(ID3D11DeviceContext* a_ctx, std::uint64_t a_vs, std::uint64_t a_ps,
 		ID3D11VertexShader* a_vsPtr, ID3D11PixelShader* a_psPtr, Restore& a_r);
 	void AfterWaterDraw(ID3D11DeviceContext* a_ctx, Restore& a_r);
+
+	// Underwater: replaces the game's underwater blur/fog pass while the camera is under water.
+	bool        UnderwaterReady();  // shader compiled and the player's head is under a detected surface
+	bool        BindUnderwater(ID3D11DeviceContext* a_ctx, ID3D11PixelShader* a_psPtr, Restore& a_r);
+	void        AfterUnderwater(ID3D11DeviceContext* a_ctx, Restore& a_r);
+	std::string UnderwaterStatus();
 
 	void ReloadShaders();
 	void ReplacementCounts(int& a_vs, int& a_ps, int& a_tess);  // compiled & ready

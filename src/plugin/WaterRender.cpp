@@ -46,9 +46,23 @@ namespace wp::render
 			float blast[4];   // ring speed, wavelength, fade time, active count
 			float blasts[8][4];  // x, y, start time, height
 			float caustic[4];    // strength, pattern size, fade depth, max distance
+			float under[4];      // water height above camera, active, clarity, brightness
+			float underFog[4];   // colour rgb, game colour blend
+			float under2[4];     // caustics, god rays, distortion, bubble count
+			float bubbles[32][4];  // world xyz, radius
 		};
 
 		struct Blast { float x, y, start, height; };
+
+		// ---- underwater ----
+		struct Bubble { float x, y, z, r, age, phase; };
+		std::vector<Bubble>             g_bubbles;          // render thread only
+		bool                            g_underActive{ false };
+		float                           g_underWaterZ{ 0.0f };
+		float                           g_breathTimer{ 0.0f };
+		ComPtr<ID3D11PixelShader>       g_underPS;          // Shaders/Underwater.hlsl
+		ComPtr<ID3D11Buffer>            g_sunCB;            // copy of the water shader's cb0 (sun direction/colour)
+		std::atomic<std::uint64_t>      g_underDraws{ 0 };
 		std::vector<Blast> g_blasts;  // render thread only
 
 		ID3D11Device*                    g_dev{};
@@ -171,6 +185,26 @@ namespace wp::render
 			d.caustic[1] = cfg.causticScale;
 			d.caustic[2] = cfg.causticFadeDepth;
 			d.caustic[3] = cfg.causticMaxDistance;
+			d.under[0] = g_underWaterZ;
+			d.under[1] = (cfg.underwaterEnabled && g_underActive) ? 1.0f : 0.0f;
+			d.under[2] = cfg.underwaterClarity;
+			d.under[3] = cfg.underwaterBrightness;
+			for (int i = 0; i < 3; ++i) d.underFog[i] = cfg.underwaterColor[i];
+			d.underFog[3] = cfg.underwaterGameFogBlend;
+			d.under2[0] = cfg.underwaterCaustics * std::max(cfg.causticStrength, 0.0f) / 0.8f;
+			d.under2[1] = cfg.underwaterGodRays;
+			d.under2[2] = cfg.underwaterDistortion;
+			{
+				const int nb = cfg.underwaterBubbles ? static_cast<int>(std::min<std::size_t>(g_bubbles.size(), 32)) : 0;
+				d.under2[3] = static_cast<float>(nb);
+				for (int i = 0; i < nb; ++i) {
+					const auto& b = g_bubbles[g_bubbles.size() - nb + i];
+					d.bubbles[i][0] = b.x;
+					d.bubbles[i][1] = b.y;
+					d.bubbles[i][2] = b.z;
+					d.bubbles[i][3] = b.r;
+				}
+			}
 			for (int i = 0; i < 3; ++i) {
 				d.shallow[i] = cfg.shallowTint[i];
 				d.deep[i] = cfg.deepTint[i];
@@ -214,9 +248,57 @@ namespace wp::render
 			return SUCCEEDED(g_dev->CreateTexture2D(&td, nullptr, &a_tex)) && SUCCEEDED(g_dev->CreateShaderResourceView(a_tex.Get(), nullptr, &a_srv));
 		}
 
+		// Water surface above a point under water: the lowest detected plane above it.
+		bool WaterAbove(float a_z, float& a_out);
+
+		// Camera-under-water state and bubbles (60 Hz, render thread).
+		void UnderwaterStep(const Config& a_cfg)
+		{
+			const float dt = 1.0f / std::max(1.0f, a_cfg.stepsPerSecond);
+			Vec3        p;
+			const bool  havePlayer = game::GetPlayerPosition(p);
+			float       wz = 0.0f;
+			const float headZ = p.z + a_cfg.headHeight;
+			const bool  wasActive = g_underActive;
+			g_underActive = havePlayer && WaterAbove(headZ - 150.0f, wz) && headZ < wz - 5.0f;
+			if (g_underActive) g_underWaterZ = wz;
+
+			std::uniform_real_distribution<float> u(0.0f, 1.0f);
+			auto spawn = [&](float a_x, float a_y, float a_z, float a_spread, int a_n, float a_rMin, float a_rMax) {
+				for (int i = 0; i < a_n; ++i) {
+					if (g_bubbles.size() >= 96) g_bubbles.erase(g_bubbles.begin());
+					g_bubbles.push_back({ a_x + (u(g_rng) - 0.5f) * a_spread, a_y + (u(g_rng) - 0.5f) * a_spread,
+						a_z + (u(g_rng) - 0.5f) * a_spread * 0.5f, a_rMin + (a_rMax - a_rMin) * u(g_rng) * u(g_rng), 0.0f, u(g_rng) * 6.28f });
+				}
+			};
+			if (g_underActive && a_cfg.underwaterBubbles) {
+				if (!wasActive) spawn(p.x, p.y, headZ - 40.0f, 90.0f, 40, 1.0f, 5.0f);  // diving in
+				g_breathTimer -= dt;
+				if (g_breathTimer <= 0.0f) {  // breathing out every few seconds
+					g_breathTimer = 3.0f + 2.0f * u(g_rng);
+					spawn(p.x, p.y, headZ + 5.0f, 12.0f, 8 + static_cast<int>(u(g_rng) * 8.0f), 0.8f, 3.5f);
+				}
+				if (g_havePlayer) {  // a trail while swimming
+					const float sp = std::hypot(p.x - g_lastPlayer.x, p.y - g_lastPlayer.y) / dt;
+					if (sp > 60.0f && u(g_rng) < std::min(sp / 1500.0f, 0.5f)) spawn(p.x, p.y, p.z + a_cfg.headHeight * 0.5f, 50.0f, 1, 0.6f, 2.0f);
+				}
+			}
+			// Rise (bigger = faster), wobble, grow a little; pop at the surface.
+			const float surf = g_underWaterZ;
+			std::erase_if(g_bubbles, [&](Bubble& b) {
+				b.age += dt;
+				b.z += (25.0f + b.r * 9.0f) * dt;
+				b.x += std::sin(b.age * 7.0f + b.phase) * b.r * 3.0f * dt;
+				b.y += std::cos(b.age * 6.0f + b.phase) * b.r * 3.0f * dt;
+				b.r *= 1.0f + 0.02f * dt;
+				return b.age > 12.0f || b.z + b.r > surf || !g_underActive;
+			});
+		}
+
 		void SimStep()
 		{
 			const auto& cfg = Config::Get();
+			UnderwaterStep(cfg);  // before the player's last position is updated (swim speed)
 
 			// Coarse layer: bodies at least one cell wide so they can't slip between cell
 			// centres; its DisplacementScale compensates for the extra volume.
@@ -354,6 +436,21 @@ namespace wp::render
 		}
 	}
 
+	namespace
+	{
+		bool WaterAbove(float a_z, float& a_out)
+		{
+			std::lock_guard l(g_planeMutex);
+			bool found = false;
+			for (float h : g_planeHeights) {
+				if (h < a_z || h - a_z > 8000.0f) continue;
+				if (!found || h < a_out) a_out = h;
+				found = true;
+			}
+			return found;
+		}
+	}
+
 	bool WaterHeightNear(const Vec3& a_pos, float& a_out)
 	{
 		std::lock_guard l(g_planeMutex);
@@ -403,6 +500,13 @@ namespace wp::render
 		if (FAILED(g_dev->CreateBuffer(&bd, nullptr, &g_cb))) log::error("failed to create constant buffer");
 
 		CreatePlaneStaging();
+		{
+			D3D11_BUFFER_DESC sb{};
+			sb.ByteWidth = 256;
+			sb.Usage = D3D11_USAGE_DEFAULT;
+			sb.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
+			if (FAILED(g_dev->CreateBuffer(&sb, nullptr, &g_sunCB))) log::error("failed to create sun constant buffer");
+		}
 		g_last = std::chrono::steady_clock::now();
 		ReloadShaders();
 		log::info("render init: fine {}x{} at t{}, coarse {} at t{}, cbuffer at b{}", n, n, cfg.srvSlot,
@@ -445,6 +549,19 @@ namespace wp::render
 	{
 		if (!g_srv || !g_cb) return false;
 		SamplePlane(a_ctx);
+		if (g_sunCB) {  // sun direction/colour for the underwater pass (water shader's cb0 rows 2-3)
+			ID3D11Buffer* cb0 = nullptr;
+			a_ctx->PSGetConstantBuffers(0, 1, &cb0);
+			if (cb0) {
+				D3D11_BUFFER_DESC bd{};
+				cb0->GetDesc(&bd);
+				if (bd.ByteWidth >= 64) {
+					const D3D11_BOX box{ 0, 0, 0, std::min<UINT>(bd.ByteWidth, 256), 1, 1 };
+					a_ctx->CopySubresourceRegion(g_sunCB.Get(), 0, 0, 0, 0, cb0, 0, &box);
+				}
+				cb0->Release();
+			}
+		}
 		const auto& cfg = Config::Get();
 		const UINT  t = static_cast<UINT>(cfg.srvSlot);
 		const UINT  b = static_cast<UINT>(cfg.cbSlot);
@@ -554,6 +671,60 @@ namespace wp::render
 
 	std::uint64_t TakeTessDrawCount() { return g_tessDraws.exchange(0); }
 
+	bool UnderwaterReady()
+	{
+		std::lock_guard l(g_replMutex);
+		return g_underPS && g_underActive && Config::Get().underwaterEnabled;
+	}
+
+	bool BindUnderwater(ID3D11DeviceContext* a_ctx, ID3D11PixelShader* a_psPtr, Restore& a_r)
+	{
+		if (!g_cb || !g_sunCB || !Config::Get().underwaterEnabled) return false;
+		ID3D11PixelShader* ps = nullptr;
+		{
+			std::lock_guard l(g_replMutex);
+			ps = g_underPS.Get();
+		}
+		if (!ps) return false;
+		const auto& cfg = Config::Get();
+		const UINT  t = static_cast<UINT>(cfg.srvSlot);
+		const UINT  b = static_cast<UINT>(cfg.cbSlot);
+		a_ctx->PSGetShaderResources(t, 2, a_r.psSRV);
+		a_ctx->PSGetConstantBuffers(b, 1, &a_r.psCB);
+		a_ctx->PSGetConstantBuffers(3, 1, &a_r.sunCB);
+		ID3D11ShaderResourceView* srvs[2] = { g_srv.Get(), g_srv2.Get() };
+		ID3D11Buffer*             cb = g_cb.Get();
+		ID3D11Buffer*             sun = g_sunCB.Get();
+		a_ctx->PSSetShaderResources(t, 2, srvs);
+		a_ctx->PSSetConstantBuffers(b, 1, &cb);
+		a_ctx->PSSetConstantBuffers(3, 1, &sun);
+		a_r.origPS = a_psPtr;
+		a_r.swappedPS = true;
+		a_r.underwater = true;
+		d3d::SetPSRaw(a_ctx, ps);
+		++g_underDraws;
+		return true;
+	}
+
+	void AfterUnderwater(ID3D11DeviceContext* a_ctx, Restore& a_r)
+	{
+		const auto& cfg = Config::Get();
+		a_ctx->PSSetShaderResources(static_cast<UINT>(cfg.srvSlot), 2, a_r.psSRV);
+		a_ctx->PSSetConstantBuffers(static_cast<UINT>(cfg.cbSlot), 1, &a_r.psCB);
+		a_ctx->PSSetConstantBuffers(3, 1, &a_r.sunCB);
+		for (auto*& p : a_r.psSRV)
+			if (p) { p->Release(); p = nullptr; }
+		if (a_r.psCB) { a_r.psCB->Release(); a_r.psCB = nullptr; }
+		if (a_r.sunCB) { a_r.sunCB->Release(); a_r.sunCB = nullptr; }
+		if (a_r.swappedPS) d3d::SetPSRaw(a_ctx, a_r.origPS);
+	}
+
+	std::string UnderwaterStatus()
+	{
+		return std::format("underwater: {} (surface {:.0f}) passes={} bubbles={}", g_underActive ? "yes" : "no", g_underWaterZ,
+			g_underDraws.exchange(0), g_bubbles.size());
+	}
+
 	void ReloadShaders()
 	{
 		if (!g_dev) return;
@@ -633,6 +804,18 @@ namespace wp::render
 				if (g_replGeneration != gen) break;
 				g_tess[h] = std::move(set);
 				++tessOk;
+			}
+			if (g_replGeneration == gen) {
+				const auto uf = ShaderDir() / "Underwater.hlsl";
+				ComPtr<ID3D11PixelShader> ups;
+				if (auto uc = std::filesystem::exists(uf) ? Compile(uf, "ps_5_0") : nullptr;
+					uc && SUCCEEDED(g_dev->CreatePixelShader(uc->GetBufferPointer(), uc->GetBufferSize(), nullptr, &ups))) {
+					std::lock_guard l(g_replMutex);
+					g_underPS = ups;
+					log::info("underwater shader ready");
+				} else {
+					log::warn("underwater shader not available (vanilla underwater look stays)");
+				}
 			}
 			log::info("replacement shaders ready: {} compiled, {} tessellation sets, {} failed (failed ones stay vanilla; see errors above)",
 				ok, tessOk, failed);
