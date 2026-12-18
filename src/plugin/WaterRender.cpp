@@ -45,6 +45,7 @@ namespace wp::render
 			float deep[4];    // deep tint rgb
 			float blast[4];   // ring speed, wavelength, fade time, active count
 			float blasts[8][4];  // x, y, start time, height
+			float caustic[4];    // strength, pattern size, fade depth, max distance
 		};
 
 		struct Blast { float x, y, start, height; };
@@ -166,6 +167,10 @@ namespace wp::render
 					d.blasts[i][3] = b.height;
 				}
 			}
+			d.caustic[0] = cfg.causticStrength;
+			d.caustic[1] = cfg.causticScale;
+			d.caustic[2] = cfg.causticFadeDepth;
+			d.caustic[3] = cfg.causticMaxDistance;
 			for (int i = 0; i < 3; ++i) {
 				d.shallow[i] = cfg.shallowTint[i];
 				d.deep[i] = cfg.deepTint[i];

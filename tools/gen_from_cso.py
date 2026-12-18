@@ -25,6 +25,7 @@ REFR_CODE = [
     '{d} += WP_RefractionOffset(wpRefXY, length(v{v}.xyz));  // waves bend what is seen through the water',
 ]
 END_CODE = [
+    'o0.xyz = WP_Caustics(o0.xyz, v{p}.xyz, cb0[3].rgb * max(cb0[2].w, 0.0));  // light patterns on the bottom',
     'o0.xyz = WP_DepthColor(o0.xyz, length(v{p}.xyz));  // shallow/deep tint by water thickness',
     'o0.xyz += WP_SunEffects(normalize(-v{k}.xyz), cb12[0], cb12[1], cb12[2], cb0[2], cb0[3]);  // glitter + light through waves',
 ]

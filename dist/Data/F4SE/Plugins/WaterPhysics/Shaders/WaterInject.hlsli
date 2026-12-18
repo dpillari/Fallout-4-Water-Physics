@@ -31,6 +31,7 @@ cbuffer WaterPhysicsCB : register(WP_CB_REG)
 	float4 wpDeep;    // deep tint rgb
 	float4 wpBlast;   // explosion rings: speed (units/s), wavelength, fade time (s), active count
 	float4 wpBlasts[8]; // per explosion: world x, world y, start time, wave height (units)
+	float4 wpCaustic;   // caustics: strength, pattern size (units), fade depth (units), max distance
 };
 
 // Per-pixel values handed from the normal hook to the end-of-shader effects.
@@ -210,6 +211,65 @@ float3 WP_PerturbNormal(float3 n, float2 worldXY)
 float2 WP_RefractionOffset(float2 worldXY, float dist)
 {
 	return -WP_Slope(worldXY) * wpTess2.z * saturate(1500.0 / max(dist, 1.0));
+}
+
+// ---- Caustics: sunlight focused by the waves into moving bright lines on the bottom.
+float2 WP_Hash2(float2 c)
+{
+	const float2 q = float2(dot(c, float2(127.1, 311.7)), dot(c, float2(269.5, 183.3)));
+	return frac(sin(q) * 43758.5453);
+}
+
+// One animated Voronoi layer; bright on cell borders (where light converges).
+float WP_CausticLayer(float2 p, float t)
+{
+	const float2 c = floor(p), f = frac(p);
+	float d1 = 8.0, d2 = 8.0;
+	[unroll] for (int j = -1; j <= 1; ++j) {
+		[unroll] for (int i = -1; i <= 1; ++i) {
+			const float2 g = float2(i, j);
+			const float2 o = 0.5 + 0.42 * sin(t + 6.2831853 * WP_Hash2(c + g));
+			const float2 r = g + o - f;
+			const float  d = dot(r, r);
+			d2 = min(d2, max(d1, d));
+			d1 = min(d1, d);
+		}
+	}
+	const float e = sqrt(d2) - sqrt(d1);
+	return pow(saturate(1.0 - e * 2.6), 5.0);
+}
+
+// Applied to the final colour before the depth tint, so deeper caustics are also
+// tinted by the water above them. surfRel = camera-relative surface position.
+float3 WP_Caustics(float3 color, float3 surfRel, float3 sunLight)
+{
+	if (!wpHaveDepth || !wpHaveN || wpCaustic.x <= 0.0 || wpParams.w <= 0.0) return color;
+	const float  sd     = max(length(surfRel), 1e-3);
+	const float  ratio  = max(wpSceneDist / sd, 1.0);
+	const float3 botRel = surfRel * ratio;                 // the bottom point seen through this pixel
+	const float  depth  = max(surfRel.z - botRel.z, 0.0);  // vertical water depth over it
+	const float  fade   = smoothstep(1.0, 15.0, depth) * exp(-depth / max(wpCaustic.z, 1.0)) *
+	                      saturate(1.0 - sd / max(wpCaustic.w, 1.0));
+	// The waves bend the light: shift the pattern by the surface slope, more in deeper water.
+	const float2 slope = wpN.xy / max(wpN.z, 0.3);
+	const float2 bot   = wpXY + (botRel.xy - surfRel.xy) + slope * depth * 0.75;
+	const float  t     = wpParams.z;
+	const float2 p     = bot / max(wpCaustic.y, 4.0);
+	const float  c1    = WP_CausticLayer(p + float2(0.11, 0.07) * t, t * 0.9);
+	const float  c2    = WP_CausticLayer(p * 0.83 + float2(-0.08, 0.05) * t + 17.3, t * 1.1);
+	float I = 0.5 * (c1 + c2) + c1 * c2;
+	// Wake and splash ripples focus light into bright moving bands.
+	const float e   = max(wpGrid.z, 1.0);
+	const float lap = (WP_HeightFine(wpXY + float2(e, 0)) + WP_HeightFine(wpXY - float2(e, 0)) +
+	                   WP_HeightFine(wpXY + float2(0, e)) + WP_HeightFine(wpXY - float2(0, e)) -
+	                   4.0 * WP_HeightFine(wpXY)) / (e * e);
+	I *= clamp(1.0 - lap * depth * 0.5, 0.2, 3.0);
+	// Far away the pattern is smaller than a pixel: blend to its average instead of shimmering.
+	const float fw = length(fwidth(p));
+	I = lerp(0.35, I, saturate(1.5 - fw * 2.0));
+	const float  m    = max(max(sunLight.r, sunLight.g), sunLight.b);
+	const float3 tint = sunLight / max(m, 1e-4) * saturate(m);
+	return color * max(1.0 + wpCaustic.x * fade * (I * 1.8 - 0.15) * tint, 0.0);
 }
 
 // End-of-shader look: sun glitter + light through the waves (subsurface tint).

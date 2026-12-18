@@ -73,6 +73,12 @@ namespace wp
 		float explosionWavelength{ 300.0f };  // distance between crests (units)
 		float explosionWaveFade{ 4.0f };      // seconds for the rings to fade to ~1/3
 
+		// [Caustics] light patterns on the bottom of shallow water
+		float causticStrength{ 0.8f };
+		float causticScale{ 40.0f };        // size of the light cells (units)
+		float causticFadeDepth{ 250.0f };   // deeper water shows fainter caustics
+		float causticMaxDistance{ 4000.0f };
+
 		// [Look] depth colour
 		float depthColorStrength{ 0.8f };
 		float depthScale{ 150.0f };  // units of water for ~63% of the way to the deep tint

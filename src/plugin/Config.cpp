@@ -134,6 +134,10 @@ namespace wp
 		explosionWaveSpeed = ReadF("Splashes", "ExplosionWaveSpeed", explosionWaveSpeed);
 		explosionWavelength = ReadF("Splashes", "ExplosionWavelength", explosionWavelength);
 		explosionWaveFade = ReadF("Splashes", "ExplosionWaveFade", explosionWaveFade);
+		causticStrength = ReadB("Caustics", "Enabled", true) ? ReadF("Caustics", "Strength", causticStrength) : 0.0f;
+		causticScale = ReadF("Caustics", "Scale", causticScale);
+		causticFadeDepth = ReadF("Caustics", "FadeDepth", causticFadeDepth);
+		causticMaxDistance = ReadF("Caustics", "MaxDistance", causticMaxDistance);
 		depthColorStrength = ReadF("Look", "DepthColorStrength", depthColorStrength);
 		depthScale = ReadF("Look", "DepthScale", depthScale);
 		auto readRGB = [&](const char* a_key, float (&a_out)[3]) {
