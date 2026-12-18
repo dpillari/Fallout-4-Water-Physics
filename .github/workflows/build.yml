@@ -55,9 +55,17 @@ jobs:
           xmake-version: latest
 
       - name: Build
+        shell: pwsh
         run: |
-          xmake config -y -m releasedbg
+          # Retry the configure step: it fetches package repositories and can time out.
+          $ok = $false
+          for ($i = 1; $i -le 3 -and -not $ok; $i++) {
+            xmake config -y -m releasedbg
+            if ($LASTEXITCODE -eq 0) { $ok = $true } else { Write-Host "xmake config failed (attempt $i), retrying"; Start-Sleep 20 }
+          }
+          if (-not $ok) { throw "xmake config failed" }
           xmake build -y -v
+          if ($LASTEXITCODE -ne 0) { throw "xmake build failed" }
 
       - name: Run core tests
         shell: pwsh
@@ -73,7 +81,8 @@ jobs:
           if (-not $dll) { throw "WaterPhysics.dll not found" }
           Copy-Item $dll.FullName dist/Data/F4SE/Plugins/WaterPhysics.dll
           $pdb = Join-Path $dll.DirectoryName "WaterPhysics.pdb"
-          if (Test-Path $pdb) { Copy-Item $pdb dist/Data/F4SE/Plugins/ }
+          if (-not (Test-Path $pdb)) { throw "WaterPhysics.pdb missing (build was not releasedbg)" }
+          Copy-Item $pdb dist/Data/F4SE/Plugins/
 
       - uses: actions/upload-artifact@v4
         with:
