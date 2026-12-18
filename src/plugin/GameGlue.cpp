@@ -18,6 +18,7 @@
 #include <atomic>
 #include <unordered_map>
 #include <unordered_set>
+#include <vector>
 #include <utility>
 
 namespace wp::game
@@ -35,9 +36,12 @@ namespace wp::game
 
 		// Runs on the game's main thread (queued via F4SE's task interface each frame).
 		// NPCs and creatures near the player push water like the player does.
+		void ProcessExplosions();
+
 		void MainThreadUpdate()
 		{
 			g_taskPending = false;
+			ProcessExplosions();
 			const auto& cfg = Config::Get();
 			if (!cfg.actorsEnabled) {
 				g_lastActorPos.clear();
@@ -113,34 +117,77 @@ namespace wp::game
 			}
 		};
 
-		// ---- Explosions: Explosion::Initialize (vfunc 0xC6). Big volume-neutral crater
-		// (deep centre, raised rim) sized by the blast radius, which spreads as rings.
-		void OnExplosion(RE::Explosion* a_exp)
+		// ---- Explosions: Explosion::Initialize (vfunc 0xC6).
+		// The game runs this on a worker thread, so the hook only copies the position and
+		// radius into a queue (inside an SEH guard) and returns the original's result
+		// untouched; the crater is made later on the main thread (ProcessExplosions).
+		struct PendingExplosion
 		{
+			float x, y, z, radius;
+		};
+		std::mutex                    g_expMutex;
+		std::vector<PendingExplosion> g_explosions;
+
+		bool ReadExplosion(RE::Explosion* a_exp, PendingExplosion* a_out)
+		{
+			__try {
+				const auto& p = a_exp->data.location;
+				a_out->x = p.x;
+				a_out->y = p.y;
+				a_out->z = p.z;
+				a_out->radius = a_exp->outerRadius;
+				return true;
+			} __except (1) {
+				return false;
+			}
+		}
+
+		void QueueExplosion(RE::Explosion* a_exp)
+		{
+			if (!a_exp || !Config::Get().splashesEnabled) return;
+			PendingExplosion pe{};
+			if (!ReadExplosion(a_exp, &pe)) return;
+			std::lock_guard l(g_expMutex);
+			if (g_explosions.size() < 64) g_explosions.push_back(pe);
+		}
+
+		// Main thread: big volume-neutral crater (deep centre, raised rim) sized by the
+		// blast radius, which the wave sim spreads outward as rings.
+		void ProcessExplosions()
+		{
+			std::vector<PendingExplosion> list;
+			{
+				std::lock_guard l(g_expMutex);
+				list.swap(g_explosions);
+			}
 			const auto& cfg = Config::Get();
-			if (!cfg.splashesEnabled || cfg.explosionSplash <= 0.0f || !a_exp) return;
-			const auto& p = a_exp->data.location;
-			float       waterZ = 0.0f;
-			if (!render::WaterHeightNear(Vec3{ p.x, p.y, p.z - 100.0f }, waterZ)) return;
-			const float blast = std::max(a_exp->outerRadius, 100.0f);
-			const float above = p.z - waterZ;  // explosions above the water still push it
-			const float reach = std::max(blast * 0.6f, 150.0f);
-			if (above > reach || above < -blast) return;
-			const float prox = 1.0f - std::clamp(std::fabs(above) / reach, 0.0f, 1.0f);
-			const float r = std::clamp(blast * 0.5f, 150.0f, 450.0f);
-			const float depth = std::clamp(r * 0.2f, 30.0f, 90.0f) * prox * cfg.explosionSplash;
-			PushImpulse({ p.x, p.y, std::min(r * 0.5f, 120.0f), -8.0f * prox * cfg.explosionSplash, r, depth });
-			log::info("explosion splash: blast radius {:.0f}, {:.0f} units above water, crater r {:.0f} depth {:.0f}", blast, above, r, depth);
+			for (const auto& e : list) {
+				if (cfg.explosionSplash <= 0.0f || !std::isfinite(e.x) || !std::isfinite(e.z) || !std::isfinite(e.radius)) continue;
+				float waterZ = 0.0f;
+				if (!render::WaterHeightNear(Vec3{ e.x, e.y, e.z - 100.0f }, waterZ)) continue;
+				const float blast = std::clamp(e.radius, 100.0f, 5000.0f);
+				const float above = e.z - waterZ;  // explosions above the water still push it
+				const float reach = std::max(blast * 0.6f, 150.0f);
+				if (above > reach || above < -blast) continue;
+				const float prox = 1.0f - std::clamp(std::fabs(above) / reach, 0.0f, 1.0f);
+				const float r = std::clamp(blast * 0.5f, 150.0f, 450.0f);
+				const float depth = std::clamp(r * 0.2f, 30.0f, 90.0f) * prox * cfg.explosionSplash;
+				PushImpulse({ e.x, e.y, std::min(r * 0.5f, 120.0f), -8.0f * prox * cfg.explosionSplash, r, depth });
+				log::info("explosion splash: blast radius {:.0f}, {:.0f} units above water, crater r {:.0f} depth {:.0f}", blast, above, r, depth);
+			}
 		}
 
 		template <std::size_t I>
 		struct ExplosionHook
 		{
+			using Fn = std::uintptr_t (*)(RE::Explosion*, std::uintptr_t, std::uintptr_t, std::uintptr_t);
 			static inline std::uintptr_t orig{ 0 };
-			static void                  thunk(RE::Explosion* a_this)
+			// Forward every integer argument register and the return value unchanged.
+			static std::uintptr_t thunk(RE::Explosion* a_this, std::uintptr_t a1, std::uintptr_t a2, std::uintptr_t a3)
 			{
-				reinterpret_cast<void (*)(RE::Explosion*)>(orig)(a_this);
-				OnExplosion(a_this);
+				const std::uintptr_t result = reinterpret_cast<Fn>(orig)(a_this, a1, a2, a3);
+				QueueExplosion(a_this);
+				return result;
 			}
 		};
 

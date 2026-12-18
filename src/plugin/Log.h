@@ -42,8 +42,8 @@ namespace wp::log
 
 		void Write(const char* a_level, const std::string& a_msg)
 		{
+			std::lock_guard l(_m);  // also serializes writes into the shared game log
 			Forward(a_level, a_msg);
-			std::lock_guard l(_m);
 			if (!_f.is_open()) return;
 			const auto now = std::chrono::system_clock::now();
 			_f << std::format("[{:%H:%M:%S}] [{}] {}\n",
