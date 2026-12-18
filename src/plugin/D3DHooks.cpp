@@ -23,6 +23,7 @@
 #include <fstream>
 #include <mutex>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <unordered_map>
 #include <unordered_set>
@@ -309,7 +310,10 @@ namespace wp::d3d
 					D3D11_BUFFER_DESC bd{};
 					cbs[i]->GetDesc(&bd);
 					g_capBuf += std::format("    {} b{}: {} bytes\n", a_name, i, bd.ByteWidth);
-					if (a_water && Config::Get().dumpConstantBuffersForWater) {
+					// Full-screen passes (no input layout, plain Draw): small CBs are dumped too, so
+					// post-processing such as the underwater fog/blur can be identified by its values.
+					const bool fullscreen = !il && std::string_view(a_kind) == "Draw" && bd.ByteWidth <= 2048;
+					if ((a_water && Config::Get().dumpConstantBuffersForWater) || fullscreen) {
 						DumpCB(a_ctx, cbs[i], std::format("{}b{}", a_name, i).c_str());
 					}
 					cbs[i]->Release();
