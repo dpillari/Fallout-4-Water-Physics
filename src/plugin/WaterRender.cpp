@@ -407,9 +407,11 @@ namespace wp::render
 				if (g_underActive && cfg.underwaterBubbles && m.to.z + m.radius < m.waterZ - 10.0f) {
 					std::uniform_real_distribution<float> u(0.0f, 1.0f);
 					const float top = m.to.z + m.radius * 0.8f;
-					if (u(g_rng) < 1.0f / (cfg.stepsPerSecond * 3.0f)) SpawnBubbles(m.to.x, m.to.y, top, 14.0f, 8 + static_cast<int>(u(g_rng) * 8.0f), 1.2f, 5.0f);
+					if (u(g_rng) < 1.0f / (cfg.stepsPerSecond * 3.0f)) SpawnBubbles(m.to.x, m.to.y, top, 30.0f, 8 + static_cast<int>(u(g_rng) * 8.0f), 1.2f, 5.0f);
+					// A few always streaming off the body, all around it (front, back, sides).
+					if (u(g_rng) < 0.12f) SpawnBubbles(m.to.x, m.to.y, m.to.z, m.radius * 2.2f, 1, 0.8f, 3.0f);
 					const float sp = std::hypot(m.to.x - m.from.x, m.to.y - m.from.y) * cfg.stepsPerSecond;
-					if (sp > 60.0f && u(g_rng) < std::min(sp / 1500.0f, 0.4f)) SpawnBubbles(m.to.x, m.to.y, m.to.z, m.radius, 1, 1.0f, 3.5f);
+					if (sp > 60.0f && u(g_rng) < std::min(sp / 1500.0f, 0.4f)) SpawnBubbles(m.from.x, m.from.y, m.to.z, m.radius * 1.5f, 2, 1.0f, 3.5f);
 				}
 				g_sim->MoveSphere(m.from, m.to, m.radius, m.waterZ, bodyScale(m.radius));
 				if (g_sim2) g_sim2->MoveSphere(m.from, m.to, coarseR(m.radius), m.waterZ, bodyScale(m.radius));

@@ -82,11 +82,11 @@ float4 main(float4 pos : SV_Position, float2 uv : TEXCOORD0) : SV_Target
 	// where the inverse projection sends the clip-space point (0,0,1,0).
 	const float4 eyeH   = float4(cb12[20].z, cb12[21].z, cb12[22].z, cb12[23].z);
 	const float3 eyeRel = abs(eyeH.w) > 1e-6 ? eyeH.xyz / eyeH.w : 0.0;
-	float3       cam    = wpCam.w > 0.0 ? wpCam.xyz :  // the game's camera position (preferred)
-	                      cb12[35].xyz + (all(abs(eyeRel) < 1000.0) ? eyeRel : 0.0);
+	// The eye, from the inverse projection (exact); the game's camera node only as a fallback.
+	const bool   eyeOk  = all(abs(eyeRel) < 1000.0) && abs(eyeH.w) > 1e-6;
+	float3       cam    = eyeOk ? cb12[35].xyz + eyeRel : (wpCam.w > 0.0 ? wpCam.xyz : cb12[35].xyz);
 	const float  camZRaw = cam.z;
 	cam.z = min(cam.z, waterZ - 2.0);  // this pass only runs with the camera under water
-	const int    debugView = (int)wpSunC.w;
 
 	// Refraction wobble instead of blur: the whole view wavers.
 	const float2 wob = float2(sin(uv.y * 17.0 + t * 1.3) + 0.8 * sin((uv.x + uv.y) * 11.0 - t * 0.9) + 0.45 * sin(uv.y * 43.0 - uv.x * 9.0 + t * 2.3),
@@ -95,25 +95,22 @@ float4 main(float4 pos : SV_Position, float2 uv : TEXCOORD0) : SV_Target
 
 	const float  dRaw = t2.SampleLevel(s2, suv, 0).x;
 	const bool   sky  = dRaw >= 0.99999;
-	// Distance from the game's own depth linearisation (exactly what the vanilla fog uses);
-	// the camera matrices are only used for the view direction.
-	const float  eLin = 1.0 - dRaw;
-	const float  linD = (eLin > 0.00001) ? cb2[2].w / (eLin * cb2[2].z + cb2[2].y) : 1e5;
-	const float  fogD = (!sky && linD > 0.0 && linD < 1e6) ? linD : 1e5;
-	const float3 fwd  = normalize(Unproject(float2(0.5, 0.5), 0.9) - eyeRel);
-	const float3 sceneW = cb12[35].xyz + Unproject(suv, dRaw);  // world position of what this pixel shows
-	const float3 dirProj = normalize(Unproject(suv, 0.9) - eyeRel);
-	const float3 toScene = sceneW - (wpCam.w > 0.0 ? wpCam.xyz : cb12[35].xyz + eyeRel);
-	const float3 dir  = (!sky && wpCam.w > 0.0 && dot(toScene, toScene) > 1.0) ? normalize(toScene) : dirProj;
-	// Distance from the camera matrices (as the water shader's depth colour does); the game's
-	// own linear depth is only a fallback, as its units are not world units.
-	const float  dMat = wpCam.w > 0.0 ? length(toScene) : length(Unproject(suv, dRaw) - eyeRel);
-	const float  dist = sky ? 1e5 : ((dMat > 0.5 && dMat < 1e6) ? dMat : fogD / max(dot(dir, fwd), 0.05));
-	// For the murk use the longer of the two distance estimates: never under-fog.
-	const float  linRay  = fogD / max(dot(dir, fwd), 0.05);
-	const float  distFog = sky ? 1e5 : max(dist, (linRay > 0.0 && linRay < 1e6) ? linRay : 0.0);
-	const float3 rel  = dir * dist;
-	const float3 P    = cam + rel;
+	// Distance: the game's own smooth depth formula (what its fog uses) everywhere - no
+	// switch between depth ranges, so no seam - scaled to world units once via the matrix.
+	const float3 fwd   = normalize(Unproject(float2(0.5, 0.5), 0.9) - eyeRel);
+	const float3 dir   = normalize(Unproject(suv, 0.9) - eyeRel);
+	const float  eRef  = 1.0 - 0.9;
+	const float  linRef = cb2[2].w / (eRef * cb2[2].z + cb2[2].y);
+	const float  zRef  = dot(Unproject(float2(0.5, 0.5), 0.9) - eyeRel, fwd);
+	const float  kLin  = (linRef > 1e-4 && zRef > 0.0 && zRef < 1e7) ? zRef / linRef : 1.0;
+	const float  eLin  = 1.0 - dRaw;
+	const float  linD  = (eLin > 0.00001) ? cb2[2].w / (eLin * cb2[2].z + cb2[2].y) * kLin : 1e5;
+	const float  fogD  = (!sky && linD > 0.0 && linD < 1e6) ? linD : 1e5;
+	const float  dist  = sky ? 1e5 : fogD / max(dot(dir, fwd), 0.05);
+	const float  distFog = dist;
+	const float  linRay  = dist;
+	const float3 rel   = dir * dist;
+	const float3 P     = cam + rel;
 	float4       col  = t0.SampleLevel(s0, suv, 0);
 
 	// Where the view ray leaves the water through the surface (looking up), if before the scene.
@@ -239,6 +236,6 @@ float4 main(float4 pos : SV_Position, float2 uv : TEXCOORD0) : SV_Target
 	if (debugView == 1) return float4(cLight.xxx * sunTint + (surface ? float3(0, 0, 0.3) : 0.0), 1.0);
 	if (debugView == 2) return float4(frac(below / 200.0), saturate(dist / 4000.0), surface ? 1.0 : 0.0, 1.0);
 	if (debugView == 3) return float4(saturate((waterZ - camZRaw) / 500.0), saturate((waterZ - cb12[35].z) / 500.0), saturate(length(eyeRel) / 200.0), 1.0);
-	if (debugView == 4) return float4(saturate(dist / 4000.0), saturate(linRay / 4000.0), 0.0, 1.0);
+	if (debugView == 4) return float4(frac(dist / 500.0), dRaw <= 0.01 ? 1.0 : 0.0, saturate(kLin / 4.0), 1.0);  // distance bands, depth-range split, scale
 	return col;
 }

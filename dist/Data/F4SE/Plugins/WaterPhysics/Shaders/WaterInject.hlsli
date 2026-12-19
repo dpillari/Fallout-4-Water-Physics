@@ -57,7 +57,9 @@ float3 WP_DepthColor(float3 color, float surfaceDist)
 	const float thick = max(wpSceneDist - surfaceDist, 0.0);
 	const float d     = 1.0 - exp(-thick / max(wpDepth.y, 1.0));
 	const float3 tint = lerp(wpShallow.rgb, wpDeep.rgb, d);
-	return lerp(color, color * tint, wpDepth.x);
+	// Light dies off in deep water: the bottom of a deep pond fades to dark, smoothly.
+	const float dark = 1.0 - exp(-thick / max(wpDepth.y * 4.0, 1.0));
+	return lerp(color, color * tint * lerp(1.0, 0.12, dark), wpDepth.x);
 }
 
 // ---- Ambient swell: 8 directional waves, deep-water dispersion, sharpened crests.
