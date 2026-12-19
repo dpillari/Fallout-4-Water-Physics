@@ -99,7 +99,10 @@ float4 main(float4 pos : SV_Position, float2 uv : TEXCOORD0) : SV_Target
 	const float  fogD = (!sky && linD > 0.0 && linD < 1e6) ? linD : 1e5;
 	const float3 fwd  = normalize(Unproject(float2(0.5, 0.5), 0.9) - eyeRel);
 	const float3 dir  = normalize(Unproject(suv, 0.9) - eyeRel);
-	const float  dist = fogD / max(dot(dir, fwd), 0.05);  // view depth -> distance along the ray
+	// Distance from the camera matrices (as the water shader's depth colour does); the game's
+	// own linear depth is only a fallback, as its units are not world units.
+	const float  dMat = length(Unproject(suv, dRaw) - eyeRel);
+	const float  dist = sky ? 1e5 : ((dMat > 0.5 && dMat < 1e6) ? dMat : fogD / max(dot(dir, fwd), 0.05));
 	const float3 rel  = dir * dist;
 	const float3 P    = cam + rel;
 	float4       col  = t0.SampleLevel(s0, suv, 0);
