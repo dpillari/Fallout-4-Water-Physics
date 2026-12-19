@@ -177,7 +177,7 @@ float4 main(float4 pos : SV_Position, float2 uv : TEXCOORD0) : SV_Target
 		const float3 n     = normalize(float3(-sl, 1.0));
 		const float  cosI  = saturate(dot(dir, n));
 		const float  sinT  = 1.333 * sqrt(saturate(1.0 - cosI * cosI));
-		const float  win   = 1.0 - smoothstep(0.88, 1.0, sinT);
+		const float  win   = 1.0 - smoothstep(0.7, 1.0, sinT);  // soft edge to the window of sky
 		const float2 ruv   = clamp(suv + sl * 0.06, 0.001, 0.999);
 		float3 through     = t0.SampleLevel(s0, ruv, 0).rgb;
 		const float3 outDir = refract(dir, -n, 1.333);
@@ -185,8 +185,7 @@ float4 main(float4 pos : SV_Position, float2 uv : TEXCOORD0) : SV_Target
 		through = through * 1.1 + (sunTint + 0.2) * sunGlow * gameLum * 4.0;
 		// Beyond the window the surface mirrors the water below: murky blue-green with a faint,
 		// wavy reflection of the scene - not black.
-		const float2 muv    = clamp(float2(suv.x, 1.0 - suv.y) + sl * 0.08, 0.001, 0.999);
-		const float3 mirror = fogCol * (1.15 + 0.35 * saturate(1.0 - cosI)) + t1.SampleLevel(s1, muv * cb2[3].zw, 0).rgb * 0.25;
+		const float3 mirror = fogCol;  // same as the surrounding murk: no visible patches
 		// A bright rim at the edge of the window.
 		const float  rim = smoothstep(0.75, 0.95, sinT) * win;
 		col.rgb = lerp(mirror, through + fogCol * rim * 1.5, win);
