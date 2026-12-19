@@ -313,10 +313,10 @@ namespace wp::render
 			};
 			if (g_underActive && a_cfg.underwaterBubbles) {
 				// Drifting bubbles all around (rising from the bottom, vents, debris).
-				const float rate = 10.0f * dt;
+				const float rate = 16.0f * dt;
 				for (int k = (u(g_rng) < rate - std::floor(rate)) ? 1 + static_cast<int>(rate) : static_cast<int>(rate); k > 0; --k) {
-					const float ang = u(g_rng) * 6.2832f, rr = 60.0f + u(g_rng) * 900.0f;
-					const float z = std::min(headZ - 500.0f + u(g_rng) * 700.0f, wz - 30.0f);
+					const float ang = u(g_rng) * 6.2832f, rr = 60.0f + u(g_rng) * u(g_rng) * 900.0f;  // more close by
+					const float z = std::min(headZ - 400.0f + u(g_rng) * 500.0f, wz - 20.0f);
 					spawn(p.x + std::cos(ang) * rr, p.y + std::sin(ang) * rr, z, 4.0f, 1 + static_cast<int>(u(g_rng) * 2.5f), 0.8f, 3.5f);
 				}
 			}
