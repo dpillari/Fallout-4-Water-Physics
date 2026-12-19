@@ -138,6 +138,7 @@ float4 main(float4 pos : SV_Position, float2 uv : TEXCOORD0) : SV_Target
 	const float darkD  = wpCam.w > 0.0 ? wpCam.w : 500.0;
 	const float camLit = exp(-max(waterZ - cam.z, 0.0) / darkD);
 	fogCol *= lerp(0.08, 1.0, camLit);
+	fogCol *= lerp(0.75, 1.6, smoothstep(-0.3, 0.8, dir.z));  // brighter looking up toward the light, darker looking down
 
 	// ---- caustics on everything under the surface (floor, rocks, you, NPCs) ----
 	float3 N = normalize(cross(ddx(rel), ddy(rel)));
@@ -146,8 +147,9 @@ float4 main(float4 pos : SV_Position, float2 uv : TEXCOORD0) : SV_Target
 	const float2 cp   = (P.xy + lean * below) / max(wpCaustic.y, 4.0);
 	float        I    = WP_CausticPattern(cp, t);
 	I = lerp(0.35, I, saturate(1.5 - length(fwidth(cp)) * 2.0));
-	const float cFade = ((sky || surface) ? 0.0 : 1.0) * smoothstep(0.0, 8.0, below) * exp(-below / max(wpCaustic.z * 5.0, 1.0)) *
-	                    saturate(1.0 - dist / max(wpCaustic.w, 1.0)) * saturate(0.35 + 0.65 * max(N.z, 0.0));
+	// Smooth fades only: up from the waterline, down with depth, out with distance.
+	const float cFade = (sky ? 0.0 : 1.0) * smoothstep(0.0, 60.0, below) * exp(-below / max(wpCaustic.z * 5.0, 1.0)) *
+	                    exp(-dist / max(wpCaustic.w * 0.35, 1.0)) * (0.3 + 0.7 * smoothstep(-0.2, 0.6, N.z));
 	const float cLight = wpUnder2.x * cFade * max(I * 1.8 - 0.2, 0.0);
 	// Light adds to dark surfaces as well as brightening lit ones.
 	col.rgb = col.rgb * (1.0 + 1.5 * cLight * sunTint) + fogCol * sunTint * (2.5 * cLight);
@@ -181,7 +183,7 @@ float4 main(float4 pos : SV_Position, float2 uv : TEXCOORD0) : SV_Target
 
 	// ---- absorption along the path through water: red goes first, then green ----
 	const float3 absorb = float3(2.2, 1.0, 0.8) / max(wpUnder.z, 50.0);
-	const float3 T = exp(-absorb * pathLen) * (1.0 - smoothstep(1.2, 2.5, pathLen / max(wpUnder.z, 50.0)));
+	const float3 T = exp(-absorb * pathLen) * (1.0 - smoothstep(0.8, 2.2, pathLen / max(wpUnder.z, 50.0)));
 	col.rgb = col.rgb * T + fogCol * (1.0 - T);
 
 	// ---- god rays: march the view ray, light where the moving beam pattern projects ----

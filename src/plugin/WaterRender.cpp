@@ -228,7 +228,8 @@ namespace wp::render
 				closest.reserve(g_bubbles.size());
 				for (const auto& b : g_bubbles) closest.push_back(&b);
 				Vec3 pp{};
-				if (game::GetPlayerPosition(pp) && closest.size() > 64) {
+				const bool havePos = game::GetCameraPosition(pp) || game::GetPlayerPosition(pp);
+				if (havePos && closest.size() > 64) {
 					std::nth_element(closest.begin(), closest.begin() + 64, closest.end(), [&](const Bubble* a, const Bubble* b) {
 						return std::hypot(a->x - pp.x, a->y - pp.y, a->z - pp.z) < std::hypot(b->x - pp.x, b->y - pp.y, b->z - pp.z);
 					});
@@ -325,6 +326,13 @@ namespace wp::render
 					const float ang = u(g_rng) * 6.2832f, rr = 60.0f + u(g_rng) * u(g_rng) * 900.0f;  // more close by
 					const float z = std::min(headZ - 400.0f + u(g_rng) * 500.0f, wz - 20.0f);
 					spawn(p.x + std::cos(ang) * rr, p.y + std::sin(ang) * rr, z, 4.0f, 1 + static_cast<int>(u(g_rng) * 2.5f), 0.8f, 3.5f);
+				}
+				// Fine specks of bubbles drifting just under the surface.
+				Vec3 cpos{};
+				if (!game::GetCameraPosition(cpos)) cpos = Vec3{ p.x, p.y, headZ };
+				for (int k = static_cast<int>(12.0f * dt + u(g_rng)); k > 0; --k) {
+					const float ang = u(g_rng) * 6.2832f, rr = 40.0f + u(g_rng) * u(g_rng) * 600.0f;
+					spawn(cpos.x + std::cos(ang) * rr, cpos.y + std::sin(ang) * rr, wz - 20.0f - u(g_rng) * 180.0f, 2.0f, 1, 0.35f, 1.4f);
 				}
 			}
 			if (g_underActive && a_cfg.underwaterBubbles) {
