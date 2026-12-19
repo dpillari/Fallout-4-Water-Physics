@@ -183,7 +183,10 @@ float4 main(float4 pos : SV_Position, float2 uv : TEXCOORD0) : SV_Target
 		const float3 outDir = refract(dir, -n, 1.333);
 		const float  sunGlow = pow(saturate(dot(outDir, sunW)), 400.0) * 30.0 + pow(saturate(dot(outDir, sunW)), 20.0) * 1.5;
 		through = through * 1.1 + (sunTint + 0.2) * sunGlow * gameLum * 4.0;
-		const float3 mirror = fogCol * (0.7 + 0.3 * saturate(1.0 - cosI));  // reflection of the deep water
+		// Beyond the window the surface mirrors the water below: murky blue-green with a faint,
+		// wavy reflection of the scene - not black.
+		const float2 muv    = clamp(float2(suv.x, 1.0 - suv.y) + sl * 0.08, 0.001, 0.999);
+		const float3 mirror = fogCol * (1.15 + 0.35 * saturate(1.0 - cosI)) + t1.SampleLevel(s1, muv * cb2[3].zw, 0).rgb * 0.25;
 		// A bright rim at the edge of the window.
 		const float  rim = smoothstep(0.75, 0.95, sinT) * win;
 		col.rgb = lerp(mirror, through + fogCol * rim * 1.5, win);
@@ -246,9 +249,9 @@ float4 main(float4 pos : SV_Position, float2 uv : TEXCOORD0) : SV_Target
 		const float2 luv    = clamp(suv + nBest.xy * 0.006 * saturate(rBest * 40.0 / tBest), 0.001, 0.999);
 		const float3 behind = t0.SampleLevel(s0, luv, 0).rgb * T + fogCol * (1.0 - T);
 		float3 bub = lerp(behind * 1.15, fogCol * 3.0 + gameLum * 2.0, rim * 0.85);
-		bub += (sunTint + 0.3) * spec * gameLum * 25.0;
+		bub += (sunTint + 0.3) * spec * gameLum * 6.0;
 		bub = bub * Tb + fogCol * (1.0 - Tb);
-		col.rgb = lerp(col.rgb, bub, saturate(0.35 + 0.65 * rim + spec));
+		col.rgb = lerp(col.rgb, bub, saturate(0.35 + 0.65 * rim + 0.5 * spec));
 	}
 
 	// ---- troubleshooting views ([Underwater] Debug) ----
