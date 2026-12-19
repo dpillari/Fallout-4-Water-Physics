@@ -114,6 +114,7 @@ float4 main(float4 pos : SV_Position, float2 uv : TEXCOORD0) : SV_Target
 	const float3 P     = cam + rel;
 	float4       col  = t0.SampleLevel(s0, suv, 0);
 	if (debugView == 5) return t0.SampleLevel(s0, uv, 0) * 3.0;  // the game's own image, untouched (brightened)
+	if (debugView == 8) return float4(frac(dist / 500.0), saturate(pathLen / 3000.0), surface ? 1.0 : 0.0, 1.0);
 	if (debugView == 6) return float4(frac(fogD / 250.0), 0.0, 0.0, 1.0);  // camera-distance bands (~3.5 m)
 
 	// Where the view ray leaves the water through the surface (looking up), if before the scene.
@@ -192,6 +193,7 @@ float4 main(float4 pos : SV_Position, float2 uv : TEXCOORD0) : SV_Target
 	// ---- absorption along the path through water: red goes first, then green ----
 	const float3 absorb = float3(2.2, 1.0, 0.8) / max(wpUnder.z, 50.0);
 	const float3 T = exp(-absorb * pathLen) * (1.0 - smoothstep(0.8, 2.2, pathLen / max(wpUnder.z, 50.0)));
+	float dbgRay = 0.0;
 	col.rgb = col.rgb * T + fogCol * (1.0 - T);
 
 	// ---- god rays: march the view ray, light where the moving beam pattern projects ----
@@ -210,6 +212,7 @@ float4 main(float4 pos : SV_Position, float2 uv : TEXCOORD0) : SV_Target
 		acc /= steps;
 		const float phase = 0.5 + 3.0 * pow(saturate(dot(dir, sunW)), 3.0);
 		col.rgb += fogCol * sunTint * (wpUnder2.y * 13.0 * acc * phase);
+		dbgRay = acc * phase;
 	}
 
 	// ---- bubbles: small silvery spheres (total internal reflection makes their rims bright) ----
@@ -244,6 +247,7 @@ float4 main(float4 pos : SV_Position, float2 uv : TEXCOORD0) : SV_Target
 	}
 
 	// ---- troubleshooting views ([Underwater] Debug) ----
+	if (debugView == 7) return float4(saturate(dbgRay * 4.0), T.g, objLit, 1.0);  // red god rays, green water clarity, blue depth light
 	if (debugView == 1) return float4(cLight.xxx * sunTint + (surface ? float3(0, 0, 0.3) : 0.0), 1.0);
 	if (debugView == 2) return float4(frac(below / 200.0), saturate(dist / 4000.0), surface ? 1.0 : 0.0, 1.0);
 	if (debugView == 3) return float4(saturate((waterZ - camZRaw) / 500.0), saturate((waterZ - cb12[35].z) / 500.0), saturate(length(eyeRel) / 200.0), 1.0);
