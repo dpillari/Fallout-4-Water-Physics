@@ -296,7 +296,7 @@ namespace wp::render
 			for (int i = 0; i < a_n; ++i) {
 				if (g_bubbles.size() >= 240) g_bubbles.erase(g_bubbles.begin());
 				g_bubbles.push_back({ a_x + (u(g_rng) - 0.5f) * a_spread, a_y + (u(g_rng) - 0.5f) * a_spread,
-					a_z + (u(g_rng) - 0.5f) * a_spread * 0.5f, a_rMin + (a_rMax - a_rMin) * u(g_rng) * u(g_rng), 0.0f, u(g_rng) * 6.28f });
+					a_z + (u(g_rng) - 0.5f) * a_spread * 0.5f, 0.55f * (a_rMin + (a_rMax - a_rMin) * u(g_rng) * u(g_rng) * u(g_rng)), 0.0f, u(g_rng) * 6.28f });
 			}
 		}
 
@@ -340,7 +340,7 @@ namespace wp::render
 				g_breathTimer -= dt;
 				if (g_breathTimer <= 0.0f) {  // breathing out every few seconds
 					g_breathTimer = 2.5f + 1.5f * u(g_rng);
-					spawn(p.x, p.y, headZ + 5.0f, 16.0f, 10 + static_cast<int>(u(g_rng) * 8.0f), 1.5f, 6.0f);
+					spawn(p.x, p.y, headZ + 5.0f, 28.0f, 8 + static_cast<int>(u(g_rng) * 6.0f), 1.0f, 4.0f);
 				}
 				if (g_havePlayer) {  // a trail while swimming
 					const float sp = std::hypot(p.x - g_lastPlayer.x, p.y - g_lastPlayer.y) / dt;

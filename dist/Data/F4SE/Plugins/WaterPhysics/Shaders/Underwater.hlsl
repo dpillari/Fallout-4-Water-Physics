@@ -70,7 +70,8 @@ float Beam(float2 q, float t)
 	const float b = sin(q.y * 1.13 - 0.5 * t + sin(q.x * 0.6 - 0.2 * t));
 	const float c = sin((q.x + q.y) * 0.53 + 0.4 * t);
 	// High powers keep only the crests: thin, distinct shafts with dark gaps between them.
-	return pow(saturate(0.5 + 0.5 * a * b), 16.0) + 0.6 * pow(saturate(0.5 + 0.5 * c * a), 22.0);
+	// Only the very crests survive: a few thin, crisp shafts with dark water between them.
+	return smoothstep(0.88, 0.97, 0.5 + 0.5 * a * b) + 0.5 * smoothstep(0.9, 0.98, 0.5 + 0.5 * c * a);
 }
 
 float4 main(float4 pos : SV_Position, float2 uv : TEXCOORD0) : SV_Target
@@ -163,7 +164,7 @@ float4 main(float4 pos : SV_Position, float2 uv : TEXCOORD0) : SV_Target
 	// (the game's blurred copy of the screen), so hard shadow edges blend into the haze.
 	if (!sky) {
 		const float3 soft = t1.SampleLevel(s1, suv * cb2[3].zw, 0).rgb;
-		col.rgb = lerp(col.rgb, soft, saturate(dist / 1400.0) * 0.75);
+		col.rgb = lerp(col.rgb, soft, smoothstep(600.0, 2500.0, dist) * 0.6);  // sharp up close
 		col.rgb += fogCol * 0.08 * exp(-below / darkD);
 	}
 	// Caustics mostly add their own light, so they carry on into shade and fade smoothly.
@@ -206,7 +207,7 @@ float4 main(float4 pos : SV_Position, float2 uv : TEXCOORD0) : SV_Target
 	const float3 T = exp(-absorb * pathLen) * (1.0 - smoothstep(0.5, 2.5, pc));
 	float dbgRay = 0.0;
 	// Far away the haze settles to a deep, dark blue (darker looking sideways/down than up).
-	const float3 farCol = fogCol * lerp(1.0, lerp(0.35, 0.8, smoothstep(-0.2, 0.7, dir.z)), smoothstep(0.3, 2.5, pc));
+	const float3 farCol = fogCol * lerp(1.0, lerp(0.2, 0.6, smoothstep(-0.2, 0.7, dir.z)), smoothstep(0.3, 2.5, pc));
 	col.rgb = col.rgb * T + farCol * (1.0 - T);
 
 	// ---- god rays: march the view ray, light where the moving beam pattern projects ----
@@ -220,11 +221,11 @@ float4 main(float4 pos : SV_Position, float2 uv : TEXCOORD0) : SV_Target
 			const float3 X = cam + dir * s;
 			const float  h = waterZ - X.z;
 			if (h <= 0.0) continue;
-			acc += Beam((X.xy + lean * h) / 45.0, t) * exp(-s * absorb.g) * exp(-h / max(wpCaustic.z * 6.0, 1.0));
+			acc += smoothstep(20.0, 120.0, s) * Beam((X.xy + lean * h) / 60.0, t) * exp(-s * absorb.g) * exp(-h / max(wpCaustic.z * 6.0, 1.0));
 		}
 		acc /= steps;
 		const float phase = 0.3 + 4.0 * pow(saturate(dot(dir, sunW)), 3.0) + 1.5 * smoothstep(0.0, 0.9, dir.z);  // strongest looking up into the light
-		col.rgb += fogCol * sunTint * (wpUnder2.y * 45.0 * acc * phase);
+		col.rgb += fogCol * sunTint * (wpUnder2.y * 9.0 * acc * phase);
 		dbgRay = acc * phase;
 	}
 
@@ -256,7 +257,7 @@ float4 main(float4 pos : SV_Position, float2 uv : TEXCOORD0) : SV_Target
 		float3 bub = lerp(behind * 1.15, fogCol * 3.0 + gameLum * 2.0, rim * 0.85);
 		bub += (sunTint + 0.3) * spec * gameLum * 6.0;
 		bub = bub * Tb + fogCol * (1.0 - Tb);
-		col.rgb = lerp(col.rgb, bub, saturate(0.35 + 0.65 * rim + 0.5 * spec));
+		col.rgb = lerp(col.rgb, bub, saturate(0.35 + 0.65 * rim + 0.5 * spec) * smoothstep(12.0, 40.0, tBest));
 	}
 
 	// ---- troubleshooting views ([Underwater] Debug) ----
