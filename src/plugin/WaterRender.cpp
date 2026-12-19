@@ -52,6 +52,7 @@ namespace wp::render
 			float bubbles[64][4];  // world xyz, radius
 			float sunW[4];         // world sun direction, valid
 			float sunC[4];         // sun colour x strength
+			float cam[4];          // camera world position, depth darkness (0 = camera unknown)
 		};
 
 		struct Blast { float x, y, start, height; };
@@ -206,6 +207,12 @@ namespace wp::render
 				d.sunW[3] = 1.0f;
 			}
 			d.sunC[3] = static_cast<float>(cfg.underwaterDebug);
+			if (Vec3 c; game::GetCameraPosition(c)) {
+				d.cam[0] = c.x;
+				d.cam[1] = c.y;
+				d.cam[2] = c.z;
+				d.cam[3] = std::max(cfg.underwaterDepthDarkness, 1.0f);
+			}
 			d.under[0] = g_underWaterZ;
 			d.under[1] = (cfg.underwaterEnabled && g_underActive) ? 1.0f : 0.0f;
 			d.under[2] = cfg.underwaterClarity;

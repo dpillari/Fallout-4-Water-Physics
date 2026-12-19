@@ -82,7 +82,8 @@ float4 main(float4 pos : SV_Position, float2 uv : TEXCOORD0) : SV_Target
 	// where the inverse projection sends the clip-space point (0,0,1,0).
 	const float4 eyeH   = float4(cb12[20].z, cb12[21].z, cb12[22].z, cb12[23].z);
 	const float3 eyeRel = abs(eyeH.w) > 1e-6 ? eyeH.xyz / eyeH.w : 0.0;
-	float3       cam    = cb12[35].xyz + (all(abs(eyeRel) < 1000.0) ? eyeRel : 0.0);  // eye in world space
+	float3       cam    = wpCam.w > 0.0 ? wpCam.xyz :  // the game's camera position (preferred)
+	                      cb12[35].xyz + (all(abs(eyeRel) < 1000.0) ? eyeRel : 0.0);
 	const float  camZRaw = cam.z;
 	cam.z = min(cam.z, waterZ - 2.0);  // this pass only runs with the camera under water
 	const int    debugView = (int)wpSunC.w;
@@ -100,10 +101,13 @@ float4 main(float4 pos : SV_Position, float2 uv : TEXCOORD0) : SV_Target
 	const float  linD = (eLin > 0.00001) ? cb2[2].w / (eLin * cb2[2].z + cb2[2].y) : 1e5;
 	const float  fogD = (!sky && linD > 0.0 && linD < 1e6) ? linD : 1e5;
 	const float3 fwd  = normalize(Unproject(float2(0.5, 0.5), 0.9) - eyeRel);
-	const float3 dir  = normalize(Unproject(suv, 0.9) - eyeRel);
+	const float3 sceneW = cb12[35].xyz + Unproject(suv, dRaw);  // world position of what this pixel shows
+	const float3 dirProj = normalize(Unproject(suv, 0.9) - eyeRel);
+	const float3 toScene = sceneW - (wpCam.w > 0.0 ? wpCam.xyz : cb12[35].xyz + eyeRel);
+	const float3 dir  = (!sky && wpCam.w > 0.0 && dot(toScene, toScene) > 1.0) ? normalize(toScene) : dirProj;
 	// Distance from the camera matrices (as the water shader's depth colour does); the game's
 	// own linear depth is only a fallback, as its units are not world units.
-	const float  dMat = length(Unproject(suv, dRaw) - eyeRel);
+	const float  dMat = wpCam.w > 0.0 ? length(toScene) : length(Unproject(suv, dRaw) - eyeRel);
 	const float  dist = sky ? 1e5 : ((dMat > 0.5 && dMat < 1e6) ? dMat : fogD / max(dot(dir, fwd), 0.05));
 	// For the murk use the longer of the two distance estimates: never under-fog.
 	const float  linRay  = fogD / max(dot(dir, fwd), 0.05);
@@ -130,7 +134,10 @@ float4 main(float4 pos : SV_Position, float2 uv : TEXCOORD0) : SV_Target
 	const float  gameLum = max(dot(gameFog, lumW), 1e-4);
 	const float3 ours    = wpUnderFog.rgb * (gameLum / max(dot(wpUnderFog.rgb, lumW), 1e-4)) * wpUnder.w;
 	float3 fogCol = lerp(ours, gameFog, saturate(wpUnderFog.w));
-	fogCol *= lerp(1.0, 0.3, saturate((waterZ - cam.z) / 1200.0));  // much darker the deeper you dive
+	// Light fades with depth: the murk around you is darker the deeper you are.
+	const float darkD  = wpCam.w > 0.0 ? wpCam.w : 500.0;
+	const float camLit = exp(-max(waterZ - cam.z, 0.0) / darkD);
+	fogCol *= lerp(0.08, 1.0, camLit);
 
 	// ---- caustics on everything under the surface (floor, rocks, you, NPCs) ----
 	float3 N = normalize(cross(ddx(rel), ddy(rel)));
@@ -168,7 +175,9 @@ float4 main(float4 pos : SV_Position, float2 uv : TEXCOORD0) : SV_Target
 
 	// ---- the water itself tints everything, even close up ----
 	const float3 filt = saturate(wpUnderFog.rgb / max(max(wpUnderFog.r, wpUnderFog.g), max(wpUnderFog.b, 1e-4)));
-	col.rgb *= lerp(1.0, filt, 0.4) * lerp(1.0, 0.6, saturate((waterZ - cam.z) / 1200.0));
+	// ...and every surface is darker the deeper it sits below the surface.
+	const float objLit = (sky || surface) ? camLit : exp(-below / darkD);
+	col.rgb *= lerp(1.0, filt, 0.4) * lerp(0.1, 1.0, objLit);
 
 	// ---- absorption along the path through water: red goes first, then green ----
 	const float3 absorb = float3(2.2, 1.0, 0.8) / max(wpUnder.z, 50.0);

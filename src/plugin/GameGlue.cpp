@@ -72,6 +72,27 @@ namespace wp::game
 			}
 		}
 
+		// Camera position (the camera's root node), read on the main thread.
+		std::mutex g_camMutex;
+		float      g_cam[3]{};
+		bool       g_camValid{ false };
+
+		bool ReadCamera(float* a_out)
+		{
+			__try {
+				auto* cam = RE::PlayerCamera::GetSingleton();
+				if (!cam || !cam->cameraRoot) return false;
+				const auto& t = cam->cameraRoot->GetWorldTranslate();
+				if (!std::isfinite(t.x) || !std::isfinite(t.y) || !std::isfinite(t.z)) return false;
+				a_out[0] = t.x;
+				a_out[1] = t.y;
+				a_out[2] = t.z;
+				return true;
+			} __except (1) {
+				return false;
+			}
+		}
+
 		// The game's own water surface for the player (what "is in water" uses).
 		std::atomic<float> g_playerWaterZ{ -1.0e9f };
 
@@ -106,6 +127,11 @@ namespace wp::game
 			{
 				float h = 0.0f;
 				g_playerWaterZ = ReadPlayerWater(&h) ? h : -1.0e9f;
+				float c[3];
+				const bool ok = ReadCamera(c);
+				std::lock_guard l(g_camMutex);
+				g_camValid = ok;
+				if (ok) std::copy(c, c + 3, g_cam);
 			}
 			{
 				SunInfo s{};
@@ -343,6 +369,14 @@ namespace wp::game
 		const int t = g_dbgHasType.load();
 		return t < 0 ? std::string("game water: n/a") :
 		               std::format("game water: {:.0f} ({})", g_dbgField.load(), t ? "in water type" : "no water type");
+	}
+
+	bool GetCameraPosition(Vec3& a_out)
+	{
+		std::lock_guard l(g_camMutex);
+		if (!g_camValid) return false;
+		a_out = Vec3{ g_cam[0], g_cam[1], g_cam[2] };
+		return true;
 	}
 
 	bool GameSaysNoWater()
