@@ -163,10 +163,10 @@ float4 main(float4 pos : SV_Position, float2 uv : TEXCOORD0) : SV_Target
 	if (!sky) {
 		const float3 soft = t1.SampleLevel(s1, suv * cb2[3].zw, 0).rgb;
 		col.rgb = lerp(col.rgb, soft, saturate(dist / 1400.0) * 0.75);
-		col.rgb += fogCol * 0.18 * exp(-below / darkD);
+		col.rgb += fogCol * 0.08 * exp(-below / darkD);
 	}
 	// Caustics mostly add their own light, so they carry on into shade and fade smoothly.
-	col.rgb = col.rgb * (1.0 + 0.8 * cLight * sunTint) + fogCol * sunTint * (5.0 * cLight);
+	col.rgb = col.rgb * (1.0 + 0.8 * cLight * sunTint) + fogCol * sunTint * (3.0 * cLight);
 
 	// ---- looking up at the surface: Snell's window ----
 	// Within ~48 degrees of straight up the outside world shows through (wavy, bright);
@@ -193,7 +193,7 @@ float4 main(float4 pos : SV_Position, float2 uv : TEXCOORD0) : SV_Target
 	const float3 filt = saturate(wpUnderFog.rgb / max(max(wpUnderFog.r, wpUnderFog.g), max(wpUnderFog.b, 1e-4)));
 	// ...and every surface is darker the deeper it sits below the surface.
 	const float objLit = (sky || surface) ? camLit : exp(-below / darkD);
-	col.rgb *= lerp(1.0, filt, 0.4) * lerp(0.1, 1.0, objLit);
+	col.rgb *= lerp(1.0, filt, 0.4) * lerp(0.25, 1.0, objLit);  // never fully black: softer steps between shallow and deep ground
 
 	// ---- absorption along the path through water: red goes first, then green ----
 	const float3 absorb = float3(2.2, 1.0, 0.8) / max(wpUnder.z, 50.0);

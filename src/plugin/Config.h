@@ -93,7 +93,7 @@ namespace wp
 		bool                    underwaterBubbles{ true };
 		float                   headHeight{ 115.0f };
 		int                     underwaterDebug{ 0 };
-		float                   underwaterDepthDarkness{ 500.0f };
+		float                   underwaterDepthDarkness{ 850.0f };
 
 		// [Look] depth colour
 		float depthColorStrength{ 0.8f };
