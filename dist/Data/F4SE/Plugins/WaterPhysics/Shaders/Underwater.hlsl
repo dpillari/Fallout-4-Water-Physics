@@ -133,7 +133,10 @@ float4 main(float4 pos : SV_Position, float2 uv : TEXCOORD0) : SV_Target
 	const float3 sunRGB = wpSunW.w > 0.0 ? max(wpSunC.rgb, 0.0) : max(wpSunCol.rgb, 0.0) * max(wpSunDir.w, 0.0);
 	const float  m      = max(max(sunRGB.r, sunRGB.g), sunRGB.b);
 	const float3 sunTint = (m > 1e-4 ? sunRGB / m : 0.0) * saturate(m * 1.5) * smoothstep(0.02, 0.2, sunW.z);
-	const float2 lean = sunW.xy / max(sunW.z, 0.25);  // horizontal shift per unit of height, towards the sun
+	// Sunlight bends steeper as it enters the water (Snell): underwater shafts point along the
+	// refracted direction, back up towards the sun. Horizontal shift per unit of depth:
+	const float2 sunH  = sunW.xy * (1.0 / 1.333);
+	const float2 lean  = sunH / sqrt(max(1.0 - dot(sunH, sunH), 0.05));
 
 	// ---- water colour: brightness follows the game's own underwater fog (exposure, time of
 	// day, each water body's mood); hue from [Underwater] Color.
