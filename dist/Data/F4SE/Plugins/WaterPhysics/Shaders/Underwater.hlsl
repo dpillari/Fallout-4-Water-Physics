@@ -69,7 +69,8 @@ float Beam(float2 q, float t)
 	const float a = sin(q.x + 0.6 * t + sin(q.y * 0.7 + 0.3 * t));
 	const float b = sin(q.y * 1.13 - 0.5 * t + sin(q.x * 0.6 - 0.2 * t));
 	const float c = sin((q.x + q.y) * 0.53 + 0.4 * t);
-	return pow(saturate(0.5 + 0.5 * a * b), 5.0) + 0.35 * pow(saturate(0.5 + 0.5 * c * a), 6.0);
+	// High powers keep only the crests: thin, distinct shafts with dark gaps between them.
+	return pow(saturate(0.5 + 0.5 * a * b), 16.0) + 0.6 * pow(saturate(0.5 + 0.5 * c * a), 22.0);
 }
 
 float4 main(float4 pos : SV_Position, float2 uv : TEXCOORD0) : SV_Target
@@ -154,8 +155,8 @@ float4 main(float4 pos : SV_Position, float2 uv : TEXCOORD0) : SV_Target
 	float        I    = WP_CausticPattern(cp, t);
 	I = lerp(0.35, I, saturate(1.5 - length(fwidth(cp)) * 2.0));
 	// Smooth fades only: up from the waterline, down with depth, out with distance.
-	const float cFade = (sky ? 0.0 : 1.0) * smoothstep(0.0, 60.0, below) * exp(-below / max(wpCaustic.z * 5.0, 1.0)) *
-	                    exp(-dist / max(wpCaustic.w * 0.35, 1.0)) * (0.3 + 0.7 * smoothstep(-0.2, 0.6, N.z));
+	const float cFade = (sky ? 0.0 : 1.0) * smoothstep(0.0, 60.0, below) * exp(-below / max(wpCaustic.z * 8.0, 1.0)) *
+	                    exp(-dist / max(wpCaustic.w, 1.0)) * (0.3 + 0.7 * smoothstep(-0.2, 0.6, N.z));
 	const float cLight = wpUnder2.x * cFade * max(I * 1.8 - 0.2, 0.0);
 	// Light adds to dark surfaces as well as brightening lit ones.
 	// Water scatters light: shadows aren't as stark, and the view softens with distance
@@ -189,6 +190,8 @@ float4 main(float4 pos : SV_Position, float2 uv : TEXCOORD0) : SV_Target
 		// A bright rim at the edge of the window.
 		const float  rim = smoothstep(0.75, 0.95, sinT) * win;
 		col.rgb = lerp(mirror, through + fogCol * rim * 1.5, win);
+		// From deeper down the surface dissolves into the murk; it only shows when you're near it.
+		col.rgb = lerp(col.rgb, fogCol, smoothstep(60.0, 420.0, tS));
 	}
 
 	// ---- the water itself tints everything, even close up ----
@@ -199,13 +202,16 @@ float4 main(float4 pos : SV_Position, float2 uv : TEXCOORD0) : SV_Target
 
 	// ---- absorption along the path through water: red goes first, then green ----
 	const float3 absorb = float3(2.2, 1.0, 0.8) / max(wpUnder.z, 50.0);
-	const float3 T = exp(-absorb * pathLen) * (1.0 - smoothstep(0.8, 2.2, pathLen / max(wpUnder.z, 50.0)));
+	const float  pc = pathLen / max(wpUnder.z, 50.0);
+	const float3 T = exp(-absorb * pathLen) * (1.0 - smoothstep(0.5, 2.5, pc));
 	float dbgRay = 0.0;
-	col.rgb = col.rgb * T + fogCol * (1.0 - T);
+	// Far away the haze settles to a deep, dark blue (darker looking sideways/down than up).
+	const float3 farCol = fogCol * lerp(1.0, lerp(0.35, 0.8, smoothstep(-0.2, 0.7, dir.z)), smoothstep(0.3, 2.5, pc));
+	col.rgb = col.rgb * T + farCol * (1.0 - T);
 
 	// ---- god rays: march the view ray, light where the moving beam pattern projects ----
 	if (wpUnder2.y > 0.0 && max(sunTint.r, max(sunTint.g, sunTint.b)) > 0.001) {
-		const int   steps = 24;
+		const int   steps = 32;
 		const float maxL  = min(pathLen, 2.5 * wpUnder.z);
 		const float jit   = frac(52.9829189 * frac(dot(pos.xy, float2(0.06711056, 0.00583715))));
 		float acc = 0.0;
@@ -214,11 +220,11 @@ float4 main(float4 pos : SV_Position, float2 uv : TEXCOORD0) : SV_Target
 			const float3 X = cam + dir * s;
 			const float  h = waterZ - X.z;
 			if (h <= 0.0) continue;
-			acc += Beam((X.xy + lean * h) / 90.0, t) * exp(-s * absorb.g) * exp(-h / max(wpCaustic.z * 6.0, 1.0));
+			acc += Beam((X.xy + lean * h) / 45.0, t) * exp(-s * absorb.g) * exp(-h / max(wpCaustic.z * 6.0, 1.0));
 		}
 		acc /= steps;
-		const float phase = 0.5 + 3.0 * pow(saturate(dot(dir, sunW)), 3.0);
-		col.rgb += fogCol * sunTint * (wpUnder2.y * 13.0 * acc * phase);
+		const float phase = 0.3 + 4.0 * pow(saturate(dot(dir, sunW)), 3.0) + 1.5 * smoothstep(0.0, 0.9, dir.z);  // strongest looking up into the light
+		col.rgb += fogCol * sunTint * (wpUnder2.y * 45.0 * acc * phase);
 		dbgRay = acc * phase;
 	}
 

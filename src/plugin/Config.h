@@ -85,8 +85,8 @@ namespace wp
 		std::set<std::uint64_t>          underwaterHidePS{ 0x92FB3EECFE91E4B8ull };  // game's underwater fog quad
 		float                   underwaterClarity{ 650.0f };   // units until distant things mostly fade
 		float                   underwaterBrightness{ 0.35f };
-		float                   underwaterColor[3]{ 0.07f, 0.19f, 0.17f };
-		float                   underwaterGameFogBlend{ 0.2f };
+		float                   underwaterColor[3]{ 0.04f, 0.15f, 0.20f };
+		float                   underwaterGameFogBlend{ 0.1f };
 		float                   underwaterCaustics{ 1.0f };
 		float                   underwaterGodRays{ 1.0f };
 		float                   underwaterDistortion{ 1.0f };
