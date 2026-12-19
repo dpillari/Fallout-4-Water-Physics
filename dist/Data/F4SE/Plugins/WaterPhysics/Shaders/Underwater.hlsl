@@ -150,7 +150,15 @@ float4 main(float4 pos : SV_Position, float2 uv : TEXCOORD0) : SV_Target
 	                    exp(-dist / max(wpCaustic.w * 0.35, 1.0)) * (0.3 + 0.7 * smoothstep(-0.2, 0.6, N.z));
 	const float cLight = wpUnder2.x * cFade * max(I * 1.8 - 0.2, 0.0);
 	// Light adds to dark surfaces as well as brightening lit ones.
-	col.rgb = col.rgb * (1.0 + 1.5 * cLight * sunTint) + fogCol * sunTint * (2.5 * cLight);
+	// Water scatters light: shadows aren't as stark, and the view softens with distance
+	// (the game's blurred copy of the screen), so hard shadow edges blend into the haze.
+	if (!sky) {
+		const float3 soft = t1.SampleLevel(s1, suv * cb2[3].zw, 0).rgb;
+		col.rgb = lerp(col.rgb, soft, saturate(dist / 1400.0) * 0.75);
+		col.rgb += fogCol * 0.18 * exp(-below / darkD);
+	}
+	// Caustics mostly add their own light, so they carry on into shade and fade smoothly.
+	col.rgb = col.rgb * (1.0 + 0.8 * cLight * sunTint) + fogCol * sunTint * (5.0 * cLight);
 
 	// ---- looking up at the surface: Snell's window ----
 	// Within ~48 degrees of straight up the outside world shows through (wavy, bright);
