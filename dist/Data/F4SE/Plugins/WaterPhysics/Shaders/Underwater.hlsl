@@ -98,11 +98,17 @@ float4 main(float4 pos : SV_Position, float2 uv : TEXCOORD0) : SV_Target
 	const bool   sky  = dRaw >= 0.99999;
 	// Distance: the game's own smooth depth formula (what its fog uses) everywhere - no
 	// switch between depth ranges, so no seam - scaled to world units once via the matrix.
-	const float3 fwd   = normalize(Unproject(float2(0.5, 0.5), 0.9) - eyeRel);
-	const float3 dir   = normalize(Unproject(suv, 0.9) - eyeRel);
-	const float  eRef  = 1.0 - 0.9;
+	// View directions from two widely separated points on each pixel's ray (never from a point
+	// right next to the eye, where a tiny eye error flips the direction).
+	const float3 c0 = Unproject(float2(0.5, 0.5), 0.02), c1 = Unproject(float2(0.5, 0.5), 0.98);
+	const bool   farIs1 = length(c1 - eyeRel) > length(c0 - eyeRel);
+	const float3 fwd   = normalize(farIs1 ? c1 - c0 : c0 - c1);
+	const float3 p0 = Unproject(suv, 0.02), p1 = Unproject(suv, 0.98);
+	const float3 dir   = normalize(farIs1 ? p1 - p0 : p0 - p1);
+	const float  dRef  = farIs1 ? 0.98 : 0.02;  // the far one: depth scale is measured there
+	const float  eRef  = 1.0 - dRef;
 	const float  linRef = cb2[2].w / (eRef * cb2[2].z + cb2[2].y);
-	const float  zRef  = dot(Unproject(float2(0.5, 0.5), 0.9) - eyeRel, fwd);
+	const float  zRef  = dot((farIs1 ? c1 : c0) - eyeRel, fwd);
 	const float  kLin  = (linRef > 1e-4 && zRef > 0.0 && zRef < 1e7) ? zRef / linRef : 1.0;
 	const float  eLin  = 1.0 - dRaw;
 	const float  linD  = (eLin > 0.00001) ? cb2[2].w / (eLin * cb2[2].z + cb2[2].y) * kLin : 1e5;
