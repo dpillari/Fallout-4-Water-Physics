@@ -78,6 +78,7 @@ float4 main(float4 pos : SV_Position, float2 uv : TEXCOORD0) : SV_Target
 
 	const float  t      = wpParams.z;
 	const float  waterZ = wpUnder.x;
+	const int    debugView = (int)wpSunC.w;
 	// The game draws relative to a reference point (cb12[35]) near the camera; the eye itself is
 	// where the inverse projection sends the clip-space point (0,0,1,0).
 	const float4 eyeH   = float4(cb12[20].z, cb12[21].z, cb12[22].z, cb12[23].z);
