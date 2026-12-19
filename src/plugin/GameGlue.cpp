@@ -345,6 +345,11 @@ namespace wp::game
 		               std::format("game water: {:.0f} ({})", g_dbgField.load(), t ? "in water type" : "no water type");
 	}
 
+	bool GameSaysNoWater()
+	{
+		return g_dbgHasType.load() == 0;  // player data readable, and not in any water
+	}
+
 	bool GetPlayerWaterHeight(float& a_out)
 	{
 		const float h = g_playerWaterZ.load();

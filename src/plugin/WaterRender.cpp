@@ -303,7 +303,7 @@ namespace wp::render
 			const bool  wasActive = g_underActive;
 			// The game's own water surface at the player; detected planes only as a fallback.
 			bool haveWater = game::GetPlayerWaterHeight(wz);
-			if (!haveWater) haveWater = WaterAbove(headZ + 5.0f, wz);
+			if (!haveWater && !game::GameSaysNoWater()) haveWater = WaterAbove(headZ + 5.0f, wz);  // guess only if the game can't tell
 			g_underActive = havePlayer && haveWater && headZ < wz - 5.0f;
 			if (g_underActive) g_underWaterZ = wz;
 
@@ -360,7 +360,8 @@ namespace wp::render
 				g_sim->Recenter(p.x, p.y);
 				if (g_sim2) g_sim2->Recenter(p.x, p.y);
 				float waterZ = 0.0f;
-				if (!game::GetPlayerWaterHeight(waterZ)) waterZ = game::GetWaterHeight(p, cfg.waterZ);
+				if (!game::GetPlayerWaterHeight(waterZ))
+					waterZ = game::GameSaysNoWater() ? -1.0e7f : game::GetWaterHeight(p, cfg.waterZ);  // no water: no wake
 				// Player as a sphere centred ~half a radius above the feet.
 				Vec3 c{ p.x, p.y, p.z + cfg.playerRadius * 0.5f };
 				const Vec3 from = g_havePlayer ? g_lastPlayer : c;
