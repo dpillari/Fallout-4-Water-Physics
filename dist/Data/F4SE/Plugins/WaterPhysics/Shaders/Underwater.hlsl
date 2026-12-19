@@ -113,6 +113,8 @@ float4 main(float4 pos : SV_Position, float2 uv : TEXCOORD0) : SV_Target
 	const float3 rel   = dir * dist;
 	const float3 P     = cam + rel;
 	float4       col  = t0.SampleLevel(s0, suv, 0);
+	if (debugView == 5) return t0.SampleLevel(s0, uv, 0) * 3.0;  // the game's own image, untouched (brightened)
+	if (debugView == 6) return float4(frac(fogD / 250.0), 0.0, 0.0, 1.0);  // camera-distance bands (~3.5 m)
 
 	// Where the view ray leaves the water through the surface (looking up), if before the scene.
 	const float tS      = dir.z > 0.0005 ? max(waterZ - cam.z, 0.0) / dir.z : 1e9;
