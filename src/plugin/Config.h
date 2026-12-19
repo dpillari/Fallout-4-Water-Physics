@@ -75,7 +75,7 @@ namespace wp
 
 		// [Caustics] light patterns on the bottom of shallow water
 		float causticStrength{ 0.8f };
-		float causticScale{ 40.0f };        // size of the light cells (units)
+		float causticScale{ 30.0f };        // size of the light cells (units)
 		float causticFadeDepth{ 250.0f };   // deeper water shows fainter caustics
 		float causticMaxDistance{ 4000.0f };
 

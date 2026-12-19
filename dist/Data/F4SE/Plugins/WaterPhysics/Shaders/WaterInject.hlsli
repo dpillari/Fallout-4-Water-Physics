@@ -242,7 +242,24 @@ float WP_CausticLayer(float2 p, float t)
 		}
 	}
 	const float e = sqrt(d2) - sqrt(d1);
-	return pow(saturate(1.0 - e * 2.6), 5.0);
+	return pow(saturate(1.0 - e * 3.2), 6.0);
+}
+
+// Bend the cell grid so the bright lines curve like real caustics instead of a straight net.
+float2 WP_CausticWarp(float2 p, float t)
+{
+	return p + 0.32 * float2(sin(p.y * 1.9 + t * 0.7) + 0.5 * sin(p.x * 3.1 - t),
+	                         sin(p.x * 1.7 - t * 0.6) + 0.5 * sin(p.y * 2.9 + t * 0.9));
+}
+
+// Caustic intensity at pattern coordinate p (world units / pattern size). Two warped layers,
+// brightest where they cross, in slowly drifting patches.
+float WP_CausticPattern(float2 p, float t)
+{
+	const float c1 = WP_CausticLayer(WP_CausticWarp(p, t) + float2(0.11, 0.07) * t, t * 0.9);
+	const float c2 = WP_CausticLayer(WP_CausticWarp(p * 0.77 + 17.3, t * 1.1) + float2(-0.08, 0.05) * t, t * 1.1);
+	const float patch = 0.55 + 0.45 * sin(p.x * 0.33 + t * 0.2) * sin(p.y * 0.39 - t * 0.15);
+	return (0.6 * (c1 + c2) + 1.5 * c1 * c2) * patch;
 }
 
 // Applied to the final colour before the depth tint, so deeper caustics are also
@@ -261,9 +278,7 @@ float3 WP_Caustics(float3 color, float3 surfRel, float3 sunLight)
 	const float2 bot   = wpXY + (botRel.xy - surfRel.xy) + slope * depth * 0.75;
 	const float  t     = wpParams.z;
 	const float2 p     = bot / max(wpCaustic.y, 4.0);
-	const float  c1    = WP_CausticLayer(p + float2(0.11, 0.07) * t, t * 0.9);
-	const float  c2    = WP_CausticLayer(p * 0.83 + float2(-0.08, 0.05) * t + 17.3, t * 1.1);
-	float I = 0.5 * (c1 + c2) + c1 * c2;
+	float I = WP_CausticPattern(p, t);
 	// Wake and splash ripples focus light into bright moving bands.
 	const float e   = max(wpGrid.z, 1.0);
 	const float lap = (WP_HeightFine(wpXY + float2(e, 0)) + WP_HeightFine(wpXY - float2(e, 0)) +

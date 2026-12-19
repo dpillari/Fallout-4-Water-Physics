@@ -132,9 +132,7 @@ float4 main(float4 pos : SV_Position, float2 uv : TEXCOORD0) : SV_Target
 	N = dot(N, dir) > 0.0 ? -N : N;
 	const float below = max(waterZ - P.z, 0.0);
 	const float2 cp   = (P.xy + lean * below) / max(wpCaustic.y, 4.0);
-	const float  c1   = WP_CausticLayer(cp + float2(0.11, 0.07) * t, t * 0.9);
-	const float  c2   = WP_CausticLayer(cp * 0.83 + float2(-0.08, 0.05) * t + 17.3, t * 1.1);
-	float        I    = 0.5 * (c1 + c2) + c1 * c2;
+	float        I    = WP_CausticPattern(cp, t);
 	I = lerp(0.35, I, saturate(1.5 - length(fwidth(cp)) * 2.0));
 	const float cFade = ((sky || surface) ? 0.0 : 1.0) * smoothstep(0.0, 8.0, below) * exp(-below / max(wpCaustic.z * 5.0, 1.0)) *
 	                    saturate(1.0 - dist / max(wpCaustic.w, 1.0)) * saturate(0.35 + 0.65 * max(N.z, 0.0));
