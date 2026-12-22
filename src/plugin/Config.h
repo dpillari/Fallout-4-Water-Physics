@@ -90,7 +90,7 @@ namespace wp
 		float                   underwaterCaustics{ 1.0f };
 		float                   underwaterGodRays{ 1.0f };
 		float                   underwaterDistortion{ 1.0f };
-		bool                    underwaterBubbles{ true };
+		bool                    underwaterBubbles{ false };
 		float                   headHeight{ 115.0f };
 		int                     underwaterDebug{ 0 };
 		int                     underwaterCameraSource{ 0 };
