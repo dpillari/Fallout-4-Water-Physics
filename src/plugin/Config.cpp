@@ -81,8 +81,6 @@ namespace wp
 		sim.maxHeight = ReadF("Simulation", "MaxHeight", sim.maxHeight);
 		stepsPerSecond = ReadF("Simulation", "StepsPerSecond", stepsPerSecond);
 		waterZ = ReadF("Simulation", "WaterZ", waterZ);
-		rainTest = ReadB("Simulation", "RainTest", rainTest);
-		rainDropsPerSecond = ReadF("Simulation", "RainDropsPerSecond", rainDropsPerSecond);
 		playerRadius = ReadF("Simulation", "PlayerRadius", playerRadius);
 
 		coarseEnabled = ReadB("CoarseWaves", "Enabled", coarseEnabled);
@@ -134,6 +132,12 @@ namespace wp
 		explosionWaveSpeed = ReadF("Splashes", "ExplosionWaveSpeed", explosionWaveSpeed);
 		explosionWavelength = ReadF("Splashes", "ExplosionWavelength", explosionWavelength);
 		explosionWaveFade = ReadF("Splashes", "ExplosionWaveFade", explosionWaveFade);
+		splashEffects = ReadB("Splashes", "Effects", splashEffects);
+		splashEffectScale = ReadF("Splashes", "EffectScale", splashEffectScale);
+		entrySplashes = ReadB("Splashes", "EntrySplashes", entrySplashes);
+		wadingSplashes = ReadB("Splashes", "WadingSplashes", wadingSplashes);
+		actorSplashes = ReadB("Splashes", "ActorSplashes", actorSplashes);
+		splashMaxEffects = static_cast<int>(ReadF("Splashes", "MaxEffects", static_cast<float>(splashMaxEffects)));
 		causticStrength = ReadB("Caustics", "Enabled", true) ? ReadF("Caustics", "Strength", causticStrength) : 0.0f;
 		causticScale = ReadF("Caustics", "Scale", causticScale);
 		causticFadeDepth = ReadF("Caustics", "FadeDepth", causticFadeDepth);

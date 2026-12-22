@@ -16,8 +16,6 @@ namespace wp
 		SimSettings sim;
 		float       stepsPerSecond{ 60.0f };
 		float       waterZ{ 0.0f };          // flat plane height used until engine water height is hooked
-		bool        rainTest{ true };        // random drops so you can see the effect with no actor input
-		float       rainDropsPerSecond{ 20.0f };
 		float       playerRadius{ 30.0f };
 
 		// [CoarseWaves] wakes and waves that move the geometry
@@ -72,6 +70,12 @@ namespace wp
 		float explosionWaveSpeed{ 260.0f };   // units per second
 		float explosionWavelength{ 300.0f };  // distance between crests (units)
 		float explosionWaveFade{ 4.0f };      // seconds for the rings to fade to ~1/3
+		bool  splashEffects{ true };          // game splash NIFs (spray, drops, columns) via WaterPhysics.esl
+		float splashEffectScale{ 1.0f };
+		bool  entrySplashes{ true };          // jumping / falling into the water
+		bool  wadingSplashes{ true };         // walking, running and swimming
+		bool  actorSplashes{ true };          // NPCs and creatures too
+		int   splashMaxEffects{ 24 };         // at most this many splash effects at once
 
 		// [Caustics] light patterns on the bottom of shallow water
 		float causticStrength{ 0.8f };

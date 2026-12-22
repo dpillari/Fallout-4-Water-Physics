@@ -20,7 +20,9 @@ GitHub builds it for you:
    repo page: **Add file → Upload files**, then drag the folder contents in.
 3. Open the **Actions** tab. The *Build WaterPhysics* workflow runs automatically.
    When it's green, open the run and download **WaterPhysics-mod** at the bottom.
-4. Install that zip with your mod manager. It contains `Data/F4SE/Plugins/...`.
+4. Install that zip with your mod manager. It contains `Data/F4SE/Plugins/...` and
+   `Data/WaterPhysics.esl` (enable it: it holds the splash effects). Builds of `main` are
+   also published under **Releases → latest** as `WaterPhysics.zip`.
 
 Requires F4SE and Address Library for F4SE Plugins.
 
@@ -35,8 +37,6 @@ few seconds (water looks vanilla until they're ready).
 - **F11** turns the effect on/off for comparison.
 - **Ctrl+F10**: stand exactly at a water line and press it. This sets the water height
   used for your wake, until the engine water-height lookup is wired up (RE-TODO below).
-- `RainTest=1` (on by default) drops random raindrops around you, so ripples are
-  visible even standing still.
 
 Logs: `Data/F4SE/Plugins/WaterPhysics/WaterPhysics.log`. If shaders fail to compile in
 game, the errors are listed there and those variants stay vanilla.
@@ -58,6 +58,7 @@ game, the errors are listed there and those variants stay vanilla.
 |---|---|
 | `src/core` | Water heightfield sim (Evan Wallace's scheme plus damping, an edge sponge, smoothing and restoring force), volume displacement, buoyancy maths |
 | `src/plugin/D3DHooks` | Hooks D3D11 through a throwaway device's vtables (no engine addresses), hashes shaders, logging/hunting, finds water draws by hash |
+| `src/plugin/Splashes` | Visible splashes: places the game's own splash effects (`WaterSplashSmall`, `waterSplash`, `ExplosionSplash`) at bullet hits, explosions, bodies entering the water, wading and swimming, restarts their animation so each plays once, and deletes them afterwards. The forms come from `WaterPhysics.esl` (made by `tools/make_splash_esl.py`) |
 | `src/plugin/WaterRender` | Runs the sim at 60 Hz, uploads a 256×256 height texture (`t64`) and constant buffer (`b13`), swaps in the replacement water shaders per draw |
 | `Shaders/replace/*.hlsl` | **Generated** from the game's own water shaders, see below |
 | `tools/` | Python tools that generated them; rerun for another game version |
@@ -89,7 +90,7 @@ mapping each one to its hash and hook point.
 | Core sim, displacement, buoyancy maths | Built and tested here (`tests/`) |
 | Shader extraction, disassembly, HLSL generation | Done. Output reviewed by hand against the disassembly; compiled by the workflow with Microsoft's fxc |
 | D3D hooks, logging, rendering | Written, compiled only by the workflow (no Windows compiler in my environment) |
-| Player wake, rain test | Works once built (uses the player position, `RE-VERIFY` below) |
+| Player wake | Works once built (uses the player position, `RE-VERIFY` below) |
 | NPC wakes, real water height, Havok buoyancy | `RE-TODO` stubs in `src/plugin/GameGlue.cpp` |
 
 Engine-specific items in `src/plugin/GameGlue.cpp`:
@@ -102,7 +103,6 @@ Engine-specific items in `src/plugin/GameGlue.cpp`:
 - `NormalStrength`: how visible ripples are in lighting/reflections (default 3).
 - `Damping`: lower values make ripples die faster.
 - `DisplacementScale`: wake strength.
-- `RainDropsPerSecond`, or `RainTest=0` to turn rain off.
 - `HeightScale`: vertex lift amount (and the input to normals).
 
 ## Building locally (optional)

@@ -6,6 +6,7 @@
 
 #include "Config.h"
 #include "Log.h"
+#include "Splashes.h"
 #include "WaterRender.h"
 
 
@@ -16,6 +17,7 @@
 #include <format>
 #include <mutex>
 #include <atomic>
+#include <chrono>
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
@@ -121,9 +123,73 @@ namespace wp::game
 			}
 		}
 
+		// ---- visible splashes: bodies entering the water, wading, swimming ----
+		struct Track
+		{
+			float x{ 0 }, y{ 0 }, bottom{ 0 };
+			float wade{ 0 };      // seconds until the next wading splash
+			int   seenFrame{ 0 };
+			bool  valid{ false };
+		};
+		Track                                   g_playerTrack;
+		std::unordered_map<std::uint32_t, Track> g_actorTracks;
+		int                                     g_frame{ 0 };
+
+		// a_r: body radius (player ~30). Works for the player and for NPCs/creatures.
+		void BodySplashes(Track& a_t, float a_x, float a_y, float a_bottom, float a_r, bool a_haveWater, float a_waterZ, float a_dt, bool a_isPlayer)
+		{
+			const auto& cfg = Config::Get();
+			if (a_t.valid && a_haveWater && a_dt > 0.0f) {
+				const float vz = (a_bottom - a_t.bottom) / a_dt;                      // units/s, negative = falling
+				const float vh = std::hypot(a_x - a_t.x, a_y - a_t.y) / a_dt;         // horizontal speed
+				const bool  sane = std::fabs(vz) < 4000.0f && vh < 3000.0f;           // not a teleport / load
+				const float size = std::clamp(a_r / 30.0f, 0.6f, 3.0f);
+				// Entering: was above the surface, now at or below it, coming down fast.
+				if (sane && cfg.entrySplashes && a_t.bottom > a_waterZ + 5.0f && a_bottom <= a_waterZ + 10.0f && vz < -300.0f) {
+					const float k = std::clamp(-vz / 700.0f, 0.5f, 1.8f);
+					splash::Queue(splash::Kind::Medium, a_x, a_y, a_waterZ, k * std::sqrt(size));
+					if (k > 1.2f) splash::Queue(splash::Kind::Small, a_x, a_y, a_waterZ, k * size);
+				}
+				// Wading (feet in shallow water) and swimming at the surface.
+				const float depth = a_waterZ - a_bottom;
+				const float wadeMax = 75.0f * size;
+				const float swimMax = 170.0f * size;
+				a_t.wade -= a_dt;
+				if (sane && cfg.wadingSplashes && depth > 4.0f && a_t.wade <= 0.0f) {
+					if (depth < wadeMax && vh > 90.0f) {
+						// Footfalls: faster running = quicker and bigger splashes, alternating sides.
+						a_t.wade = std::clamp(0.45f - vh / 2000.0f, 0.22f, 0.45f);
+						const float side = (g_frame & 1) ? 1.0f : -1.0f;
+						const float nx = vh > 1.0f ? -(a_y - a_t.y) / (vh * a_dt) : 0.0f;
+						const float ny = vh > 1.0f ? (a_x - a_t.x) / (vh * a_dt) : 0.0f;
+						const float k = std::clamp(0.35f + vh / 900.0f, 0.4f, 0.95f) * std::sqrt(size);
+						splash::Queue(splash::Kind::Small, a_x + nx * side * 10.0f * size, a_y + ny * side * 10.0f * size, a_waterZ, k);
+					} else if (depth >= wadeMax && depth < swimMax && vh > 60.0f) {
+						a_t.wade = a_isPlayer ? 0.7f : 0.9f;  // swimming strokes
+						splash::Queue(splash::Kind::Small, a_x, a_y, a_waterZ, 0.5f * std::sqrt(size));
+					}
+				}
+			}
+			a_t.x = a_x;
+			a_t.y = a_y;
+			a_t.bottom = a_bottom;
+			a_t.seenFrame = g_frame;
+			a_t.valid = true;
+		}
+
+		std::chrono::steady_clock::time_point g_lastUpdate{};
+
 		void MainThreadUpdate()
 		{
 			g_taskPending = false;
+			float dt = 0.0f;
+			{
+				const auto now = std::chrono::steady_clock::now();
+				if (g_lastUpdate.time_since_epoch().count() != 0)
+					dt = std::clamp(std::chrono::duration<float>(now - g_lastUpdate).count(), 0.0f, 0.25f);
+				g_lastUpdate = now;
+				++g_frame;
+			}
 			{
 				float h = 0.0f;
 				g_playerWaterZ = ReadPlayerWater(&h) ? h : -1.0e9f;
@@ -142,6 +208,14 @@ namespace wp::game
 			}
 			ProcessExplosions();
 			const auto& cfg = Config::Get();
+			if (auto* pl = RE::PlayerCharacter::GetSingleton(); pl && cfg.splashesEnabled && cfg.splashEffects) {
+				const auto& loc = pl->data.location;
+				float wz = g_playerWaterZ.load();
+				bool  have = wz > -1.0e8f;
+				if (!have) have = render::WaterHeightNear(Vec3{ loc.x, loc.y, loc.z }, wz);
+				BodySplashes(g_playerTrack, loc.x, loc.y, loc.z, 30.0f, have, wz, dt, true);
+			}
+			splash::Update(dt);
 			if (!cfg.actorsEnabled) {
 				g_lastActorPos.clear();
 				g_actorsInWater = 0;
@@ -171,8 +245,11 @@ namespace wp::game
 					const float r = std::clamp(0.5f * std::max(bmax.x - bmin.x, bmax.y - bmin.y), cfg.actorMinRadius, cfg.actorMaxRadius);
 					const Vec3  c{ loc.x, loc.y, loc.z + r * 0.5f };
 
-					float waterZ = 0.0f;
-					if (!render::WaterHeightNear(Vec3{ loc.x, loc.y, loc.z }, waterZ) || c.z - r > waterZ) {
+					float      waterZ = 0.0f;
+					const bool haveWater = render::WaterHeightNear(Vec3{ loc.x, loc.y, loc.z }, waterZ);
+					if (cfg.splashesEnabled && cfg.splashEffects && cfg.actorSplashes && dx * dx + dy * dy < 2500.0f * 2500.0f)
+						BodySplashes(g_actorTracks[id], loc.x, loc.y, loc.z, r, haveWater, waterZ, dt, false);
+					if (!haveWater || c.z - r > waterZ) {
 						g_lastActorPos.erase(id);  // not in water
 						continue;
 					}
@@ -187,6 +264,7 @@ namespace wp::game
 			visit(lists->middleHighActorHandles);
 
 			std::erase_if(g_lastActorPos, [&](const auto& kv) { return !seen.contains(kv.first); });
+			std::erase_if(g_actorTracks, [&](const auto& kv) { return g_frame - kv.second.seenFrame > 2; });
 			g_actorsInWater = inWater;
 		}
 	}
@@ -203,6 +281,7 @@ namespace wp::game
 			if (!render::WaterHeightNear(Vec3{ a_at.x, a_at.y, a_at.z }, waterZ) || std::fabs(a_at.z - waterZ) > 25.0f) return;
 			const float k = cfg.bulletSplash;
 			PushImpulse({ a_at.x, a_at.y, 15.0f, -4.0f * k, 70.0f, 7.0f * k });
+			splash::Queue(splash::Kind::Small, a_at.x, a_at.y, waterZ, 0.75f * std::clamp(k, 0.3f, 2.0f));
 		}
 
 		template <std::size_t I>
@@ -274,6 +353,9 @@ namespace wp::game
 				// Rings: grenade-sized (blast 500) gets ExplosionWaveHeight; bigger blasts more, up to 2x.
 				const float ring = cfg.explosionWaveHeight * std::clamp(std::sqrt(blast / 500.0f), 0.5f, 2.0f) * std::max(prox, 0.25f) * cfg.explosionSplash;
 				PushImpulse({ e.x, e.y, std::min(r * 0.5f, 120.0f), -8.0f * prox * cfg.explosionSplash, r, depth, ring });
+				if (prox > 0.15f)  // a water column for blasts at or just above/below the surface
+					splash::Queue(splash::Kind::Explosion, e.x, e.y, waterZ,
+						std::clamp(std::sqrt(blast / 500.0f), 0.6f, 2.0f) * std::max(prox, 0.4f) * std::clamp(cfg.explosionSplash, 0.3f, 2.0f));
 				log::info("explosion splash: blast radius {:.0f}, {:.0f} units above water, crater r {:.0f} depth {:.0f}, ring waves {:.0f}", blast, above, r, depth, ring);
 			}
 		}
