@@ -148,6 +148,34 @@ float4 main(float4 pos : SV_Position, float2 uv : TEXCOORD0) : SV_Target
 		const float3 far  = fc * lerp(1.0, 0.45, 1.0 - exp(-k * 0.6));
 		const float3 filt = saturate(wpUnderFog.rgb / max(max(wpUnderFog.r, wpUnderFog.g), max(wpUnderFog.b, 1e-4)));
 		float3 o = col.rgb * lerp(1.0, filt, 0.35);
+
+		// ---- caustics ([Underwater] Caustics): rippling sunlight on the floor ----
+		// Only smooth fades: with camera distance (like the fog), with depth below the surface,
+		// and by how much the ground faces up. No on/off tests, so no edges.
+		float cDbg = 0.0;
+		if (wpUnder2.x > 0.0 && !sky) {
+			const float3 sW    = SunWorld();
+			const float3 sRGB  = wpSunW.w > 0.0 ? max(wpSunC.rgb, 0.0) : max(wpSunCol.rgb, 0.0) * max(wpSunDir.w, 0.0);
+			const float  sm    = max(max(sRGB.r, sRGB.g), sRGB.b);
+			const float3 sTint = (sm > 1e-4 ? sRGB / sm : 0.0) * saturate(sm * 1.5) * smoothstep(0.02, 0.2, sW.z);
+			const float2 sH    = sW.xy * (1.0 / 1.333);                         // refracted sunlight
+			const float2 lean  = sH / sqrt(max(1.0 - dot(sH, sH), 0.05));
+			const float3 relP  = dir * e;
+			const float3 Pw    = cam + relP;
+			float3 Nn = normalize(cross(ddx(relP), ddy(relP)));
+			Nn = dot(Nn, dir) > 0.0 ? -Nn : Nn;
+			const float  up    = smoothstep(0.1, 0.7, Nn.z);
+			const float  bel   = max(waterZ - Pw.z, 0.0);
+			const float2 cuv   = (Pw.xy + lean * bel) / max(wpCaustic.y, 4.0);
+			float        I     = WP_CausticPattern(cuv, t);
+			I = lerp(0.35, I, saturate(1.5 - length(fwidth(cuv)) * 2.0));          // calm down where too fine to resolve
+			const float fade = up * smoothstep(0.0, 60.0, bel) * exp(-bel / max(wpCaustic.z * 8.0, 1.0)) * exp(-k * 1.2);
+			cDbg = fade * max(I * 1.8 - 0.2, 0.0);
+			const float cL = wpUnder2.x * cDbg;
+			o = o * (1.0 + 0.8 * cL * sTint) + fc * sTint * (2.5 * cL);
+		}
+		if (debugView == 1) return float4(cDbg.xxx, 1.0);  // caustic light only
+
 		o = o * Tm + far * (1.0 - Tm);
 		if (debugView == 8) return float4(1.0 - Tm.g, frac(k), 0.0, 1.0);  // R = fog amount, G = distance bands
 
