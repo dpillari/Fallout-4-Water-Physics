@@ -57,6 +57,7 @@ game, the errors are listed there and those variants stay vanilla.
 |---|---|
 | `src/core` | Water heightfield sim (Evan Wallace's scheme plus damping, an edge sponge, smoothing and restoring force), volume displacement, buoyancy maths |
 | `src/plugin/D3DHooks` | Hooks D3D11 through a throwaway device's vtables (no engine addresses), hashes shaders, logging/hunting, finds water draws by hash |
+| `src/plugin/WaterTypes` | Reads the game's water type at the player (water they're in, their cell's water, or the worldspace sea), classifies it once (indoors, sea level, harmful, murky, surface speed, wave energy, depth; INI overrides win) and blends the swell and roughness toward that class's preset, scaled and turned by the weather's wind |
 | `src/plugin/WaterRender` | Runs the sim at 60 Hz, uploads a 256×256 height texture (`t64`) and constant buffer (`b13`), swaps in the replacement water shaders per draw |
 | `Shaders/replace/*.hlsl` | **Generated** from the game's own water shaders, see below |
 | `tools/` | Python tools that generated them; rerun for another game version |
@@ -102,6 +103,10 @@ Engine-specific items in `src/plugin/GameGlue.cpp`:
 - `Damping`: lower values make ripples die faster.
 - `DisplacementScale`: wake strength.
 - `HeightScale`: vertex lift amount (and the input to normals).
+- `[WaterTypes]`: the waves are picked per kind of water (Calm, Pond, Swamp, River, Lake, Ocean)
+  from the game's water type at the player, scaled by the weather's wind strength and travelling
+  in its direction. Each new water type and the class it got is written to the log; correct any
+  with `Overrides=Plugin:FormID=Class`. `AutoDetect=0` uses the fixed `[Swell]` values instead.
 - `PhysicalSunAndFresnel` (`[Look]`): physically based reflections (about 2% looking straight down,
   a mirror at grazing angles) and a microfacet sun highlight whose softness follows the waves.
   Tune with `ReflectionStrength`, `SunHighlight` and `SurfaceRoughness`; 0 = the game's own.

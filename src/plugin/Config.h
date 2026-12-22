@@ -5,11 +5,44 @@
 #include "../core/WaterSim.h"
 
 #include <cstdint>
+#include <array>
 #include <set>
 #include <string>
+#include <vector>
 
 namespace wp
 {
+	// Kinds of water, picked from the game's water type at the player (WaterTypes.cpp).
+	enum class WaterClass
+	{
+		Calm,   // indoor pools, still water
+		Pond,
+		Swamp,
+		River,
+		Lake,
+		Ocean,
+		Count
+	};
+
+	// The waves for one kind of water (before the wind scales them).
+	struct WaterLook
+	{
+		float height{ 18.0f };     // swell amplitude (units)
+		float shortest{ 150.0f };  // shortest wavelength (units)
+		float longest{ 1400.0f };  // longest wavelength (units)
+		float speed{ 1.0f };
+		float sharpness{ 2.5f };   // crest sharpness (1 = sine)
+		float roughness{ 0.06f };  // surface roughness (sun highlight / Fresnel)
+		float angle{ 0.6f };       // direction the waves travel (radians)
+	};
+
+	struct WaterTypeOverride
+	{
+		std::string   file;   // plugin the water type comes from
+		std::uint32_t local;  // form ID inside that plugin
+		WaterClass    cls;
+	};
+
 	struct Config
 	{
 		// [Simulation]
@@ -56,6 +89,21 @@ namespace wp
 		float swellSharpness{ 2.5f };        // 1 = sine, higher = sharper crests, wider troughs
 		float swellSpread{ 60.0f };          // degrees of direction spread
 
+		// [WaterTypes] waves picked per kind of water, scaled and turned by the weather's wind
+		bool  waterTypeAuto{ true };
+		float waterTypeWindEffect{ 1.0f };   // 0 = ignore the weather's wind strength
+		bool  followWind{ true };            // waves travel with the weather's wind direction
+		float windDirectionOffset{ 0.0f };   // degrees added to the game's wind direction
+		std::array<WaterLook, 6> waterClassLooks{ {
+			{ 2.0f, 60.0f, 250.0f, 0.5f, 1.2f, 0.03f },     // Calm
+			{ 4.0f, 80.0f, 450.0f, 0.6f, 1.4f, 0.04f },     // Pond
+			{ 1.5f, 60.0f, 300.0f, 0.4f, 1.1f, 0.05f },     // Swamp
+			{ 7.0f, 80.0f, 550.0f, 1.3f, 1.6f, 0.06f },     // River
+			{ 12.0f, 120.0f, 1000.0f, 0.8f, 1.8f, 0.05f },  // Lake
+			{ 45.0f, 250.0f, 3000.0f, 1.0f, 2.2f, 0.08f },  // Ocean
+		} };
+		std::vector<WaterTypeOverride> waterTypeOverrides;
+
 		// [Look] sun glitter and light through the waves
 		float glitterStrength{ 4.0f };
 		float glitterSharpness{ 2500.0f };
@@ -64,7 +112,7 @@ namespace wp
 		float sunHighlight{ 0.5f };         // brightness of the sun's reflection
 		float surfaceRoughness{ 0.06f };    // 0.02 glassy calm water ... 0.15 choppy
 		float subsurfaceStrength{ 1.2f };
-		float subsurfaceColor[3]{ 0.10f, 0.55f, 0.45f };
+		float subsurfaceColor[3]{ 0.22f, 0.42f, 0.22f };
 
 		// [Splashes] bullets and explosions hitting water
 		bool  splashesEnabled{ true };
@@ -86,9 +134,9 @@ namespace wp
 		std::uint64_t           underwaterBlendPS{ 0x52CBC283F577F6AAull };   // vanilla underwater blur/fog pass
 		std::set<std::uint64_t>          underwaterHidePS{ 0x92FB3EECFE91E4B8ull };  // game's underwater fog quad
 		float                   underwaterClarity{ 650.0f };   // units until distant things mostly fade
-		float                   underwaterBrightness{ 0.35f };
-		float                   underwaterColor[3]{ 0.04f, 0.15f, 0.20f };
-		float                   underwaterGameFogBlend{ 0.1f };
+		float                   underwaterBrightness{ 0.30f };
+		float                   underwaterColor[3]{ 0.10f, 0.14f, 0.08f };
+		float                   underwaterGameFogBlend{ 0.25f };
 		float                   underwaterCaustics{ 1.0f };
 		float                   underwaterGodRays{ 1.0f };
 		float                   underwaterDistortion{ 1.0f };
@@ -99,10 +147,10 @@ namespace wp
 		float                   underwaterDepthDarkness{ 850.0f };
 
 		// [Look] depth colour
-		float depthColorStrength{ 0.8f };
+		float depthColorStrength{ 0.6f };
 		float depthScale{ 150.0f };  // units of water for ~63% of the way to the deep tint
-		float shallowTint[3]{ 0.90f, 1.08f, 0.98f };
-		float deepTint[3]{ 0.30f, 0.55f, 0.70f };
+		float shallowTint[3]{ 0.96f, 0.98f, 0.86f };
+		float deepTint[3]{ 0.30f, 0.38f, 0.28f };
 
 		// [Actors] NPCs and creatures pushing the water
 		bool  actorsEnabled{ true };

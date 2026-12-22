@@ -7,6 +7,7 @@
 #include "Config.h"
 #include "Log.h"
 #include "WaterRender.h"
+#include "WaterTypes.h"
 
 
 #include <Windows.h>
@@ -16,6 +17,7 @@
 #include <format>
 #include <mutex>
 #include <atomic>
+#include <chrono>
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
@@ -121,9 +123,19 @@ namespace wp::game
 			}
 		}
 
+		std::chrono::steady_clock::time_point g_lastUpdate{};
+
 		void MainThreadUpdate()
 		{
 			g_taskPending = false;
+			float dt = 0.0f;
+			{
+				const auto now = std::chrono::steady_clock::now();
+				if (g_lastUpdate.time_since_epoch().count() != 0)
+					dt = std::clamp(std::chrono::duration<float>(now - g_lastUpdate).count(), 0.0f, 0.25f);
+				g_lastUpdate = now;
+			}
+			watertype::Update(dt);
 			{
 				float h = 0.0f;
 				g_playerWaterZ = ReadPlayerWater(&h) ? h : -1.0e9f;

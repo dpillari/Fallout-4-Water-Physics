@@ -114,6 +114,46 @@ namespace wp
 		swellSharpness = ReadF("Swell", "CrestSharpness", swellSharpness);
 		swellSpread = ReadF("Swell", "DirectionSpread", swellSpread);
 
+		waterTypeAuto = ReadB("WaterTypes", "AutoDetect", waterTypeAuto);
+		waterTypeWindEffect = ReadF("WaterTypes", "WindEffect", waterTypeWindEffect);
+		followWind = ReadB("WaterTypes", "FollowWind", followWind);
+		windDirectionOffset = ReadF("WaterTypes", "WindDirectionOffset", windDirectionOffset);
+		{
+			static const char* kNames[6]{ "Calm", "Pond", "Swamp", "River", "Lake", "Ocean" };
+			for (int c = 0; c < 6; ++c) {
+				std::stringstream ss(ReadStr("WaterTypes", kNames[c], ""));
+				std::string       tok;
+				float*            f[6]{ &waterClassLooks[c].height, &waterClassLooks[c].shortest, &waterClassLooks[c].longest,
+                    &waterClassLooks[c].speed, &waterClassLooks[c].sharpness, &waterClassLooks[c].roughness };
+				for (int i = 0; i < 6 && std::getline(ss, tok, ','); ++i) {
+					try { *f[i] = std::stof(tok); } catch (...) {}
+				}
+			}
+			// Overrides=Fallout4.esm:0C8633=Lake, MyMod.esp:000801=Ocean
+			waterTypeOverrides.clear();
+			std::stringstream ss(ReadStr("WaterTypes", "Overrides", ""));
+			std::string       tok;
+			while (std::getline(ss, tok, ',')) {
+				const auto c1 = tok.find(':'), eq = tok.find('=');
+				if (c1 == std::string::npos || eq == std::string::npos || eq < c1) continue;
+				auto trim = [](std::string a_s) {
+					while (!a_s.empty() && isspace(static_cast<unsigned char>(a_s.front()))) a_s.erase(a_s.begin());
+					while (!a_s.empty() && isspace(static_cast<unsigned char>(a_s.back()))) a_s.pop_back();
+					return a_s;
+				};
+				WaterTypeOverride ov;
+				ov.file = trim(tok.substr(0, c1));
+				try { ov.local = static_cast<std::uint32_t>(std::stoul(trim(tok.substr(c1 + 1, eq - c1 - 1)), nullptr, 16)); } catch (...) { continue; }
+				const auto cls = trim(tok.substr(eq + 1));
+				int found = -1;
+				for (int c = 0; c < 6; ++c)
+					if (_stricmp(cls.c_str(), kNames[c]) == 0) found = c;
+				if (found < 0) continue;
+				ov.cls = static_cast<WaterClass>(found);
+				waterTypeOverrides.push_back(ov);
+			}
+		}
+
 		glitterStrength = ReadF("Look", "GlitterStrength", glitterStrength);
 		glitterSharpness = ReadF("Look", "GlitterSharpness", glitterSharpness);
 		physicalSun = ReadB("Look", "PhysicalSunAndFresnel", physicalSun);

@@ -1,4 +1,5 @@
 #include "WaterRender.h"
+#include "WaterTypes.h"
 
 #include "Config.h"
 #include "D3DHooks.h"
@@ -172,12 +173,24 @@ namespace wp::render
 			d.tess2[1] = cfg.fineGeometryScale;
 			d.tess2[2] = cfg.refractionStrength;
 			constexpr float kDeg = 0.01745329f;
-			d.swell[0] = cfg.swellHeight;
-			d.swell[1] = cfg.swellMinWavelength;
-			d.swell[2] = std::max(cfg.swellMaxWavelength, cfg.swellMinWavelength);
-			d.swell[3] = cfg.windAngle * kDeg;
-			d.swell2[0] = cfg.swellSpeed;
-			d.swell2[1] = cfg.swellSharpness;
+			// Waves: per kind of water + weather wind when auto-detection is on, else [Swell].
+			watertype::Look wl;
+			const bool      autoLook = watertype::GetLook(wl);
+			if (!autoLook) {
+				wl.height = cfg.swellHeight;
+				wl.shortest = cfg.swellMinWavelength;
+				wl.longest = cfg.swellMaxWavelength;
+				wl.speed = cfg.swellSpeed;
+				wl.sharpness = cfg.swellSharpness;
+				wl.roughness = cfg.surfaceRoughness;
+				wl.angle = cfg.windAngle * kDeg;
+			}
+			d.swell[0] = wl.height;
+			d.swell[1] = wl.shortest;
+			d.swell[2] = std::max(wl.longest, wl.shortest);
+			d.swell[3] = wl.angle;
+			d.swell2[0] = wl.speed;
+			d.swell2[1] = wl.sharpness;
 			d.swell2[2] = cfg.swellSpread * kDeg;
 			d.look[0] = cfg.glitterStrength;
 			d.look[1] = cfg.glitterSharpness;
@@ -185,7 +198,7 @@ namespace wp::render
 			d.look2[0] = cfg.physicalSun ? 1.0f : 0.0f;
 			d.look2[1] = cfg.reflectionStrength;
 			d.look2[2] = cfg.sunHighlight;
-			d.look2[3] = cfg.surfaceRoughness;
+			d.look2[3] = autoLook ? wl.roughness * (cfg.surfaceRoughness / 0.06f) : cfg.surfaceRoughness;  // INI roughness scales the per-water value
 			d.sss[0] = cfg.subsurfaceColor[0];
 			d.sss[1] = cfg.subsurfaceColor[1];
 			d.sss[2] = cfg.subsurfaceColor[2];
