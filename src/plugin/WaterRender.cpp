@@ -49,7 +49,7 @@ namespace wp::render
 			float under[4];      // water height above camera, active, clarity, brightness
 			float underFog[4];   // colour rgb, game colour blend
 			float under2[4];     // caustics, god rays, distortion, bubble count
-			float bubbles[64][4];  // world xyz, radius
+			float bubbles[128][4];  // world xyz, radius
 			float sunW[4];         // world sun direction, valid
 			float sunC[4];         // sun colour x strength
 			float cam[4];          // camera world position, depth darkness (0 = camera unknown)
@@ -63,6 +63,8 @@ namespace wp::render
 		bool                            g_underActive{ false };
 		float                           g_underWaterZ{ 0.0f };
 		float                           g_breathTimer{ 0.0f };
+		float                           g_floorEst{ 1e9f };       // lowest point the player has been in this water
+		float                           g_ventClock{ 0.0f };
 		ComPtr<ID3D11PixelShader>       g_underPS;          // Shaders/Underwater.hlsl
 		ComPtr<ID3D11Buffer>            g_sunCB;            // copy of the water shader's cb0 (sun direction/colour)
 		std::atomic<std::uint64_t>      g_underDraws{ 0 };
@@ -223,18 +225,18 @@ namespace wp::render
 			d.under2[1] = cfg.underwaterGodRays;
 			d.under2[2] = cfg.underwaterDistortion;
 			{
-				// The 64 bubbles nearest the player.
+				// The 128 bubbles nearest the camera.
 				std::vector<const Bubble*> closest;
 				closest.reserve(g_bubbles.size());
 				for (const auto& b : g_bubbles) closest.push_back(&b);
 				Vec3 pp{};
 				const bool havePos = game::GetCameraPosition(pp) || game::GetPlayerPosition(pp);
-				if (havePos && closest.size() > 64) {
-					std::nth_element(closest.begin(), closest.begin() + 64, closest.end(), [&](const Bubble* a, const Bubble* b) {
+				if (havePos && closest.size() > 128) {
+					std::nth_element(closest.begin(), closest.begin() + 128, closest.end(), [&](const Bubble* a, const Bubble* b) {
 						return std::hypot(a->x - pp.x, a->y - pp.y, a->z - pp.z) < std::hypot(b->x - pp.x, b->y - pp.y, b->z - pp.z);
 					});
 				}
-				const int nb = cfg.underwaterBubbles ? static_cast<int>(std::min<std::size_t>(closest.size(), 64)) : 0;
+				const int nb = cfg.underwaterBubbles ? static_cast<int>(std::min<std::size_t>(closest.size(), 128)) : 0;
 				d.under2[3] = static_cast<float>(nb);
 				for (int i = 0; i < nb; ++i) {
 					const auto& b = *closest[i];
@@ -294,7 +296,7 @@ namespace wp::render
 		{
 			std::uniform_real_distribution<float> u(0.0f, 1.0f);
 			for (int i = 0; i < a_n; ++i) {
-				if (g_bubbles.size() >= 240) g_bubbles.erase(g_bubbles.begin());
+				if (g_bubbles.size() >= 1500) g_bubbles.erase(g_bubbles.begin());
 				g_bubbles.push_back({ a_x + (u(g_rng) - 0.5f) * a_spread, a_y + (u(g_rng) - 0.5f) * a_spread,
 					a_z + (u(g_rng) - 0.5f) * a_spread * 0.5f, 0.55f * (a_rMin + (a_rMax - a_rMin) * u(g_rng) * u(g_rng) * u(g_rng)), 0.0f, u(g_rng) * 6.28f });
 			}
@@ -320,8 +322,33 @@ namespace wp::render
 				SpawnBubbles(a_x, a_y, a_z, a_spread, a_n, a_rMin, a_rMax);
 			};
 			if (g_underActive && a_cfg.underwaterBubbles) {
-				// Drifting bubbles all around (rising from the bottom, vents, debris).
-				const float rate = 16.0f * dt;
+				// Bubble vents fixed in the world: the water is split into cells and about one in four
+				// has a vent at a fixed spot, each with its own rate. Streams start below the lowest
+				// point the player has been (hidden underground) so they come up out of the floor.
+				g_floorEst = std::min(g_floorEst, p.z);
+				g_ventClock += dt;
+				{
+					constexpr float cell = 380.0f;
+					constexpr int   reach = 4;  // cells each way (~1500 units)
+					const int cx = static_cast<int>(std::floor(p.x / cell)), cy = static_cast<int>(std::floor(p.y / cell));
+					const float startZ = std::min(g_floorEst, p.z) - 250.0f;
+					for (int iy = cy - reach; iy <= cy + reach; ++iy)
+						for (int ix = cx - reach; ix <= cx + reach; ++ix) {
+							std::uint32_t h = static_cast<std::uint32_t>(ix) * 73856093u ^ static_cast<std::uint32_t>(iy) * 19349663u;
+							auto nxt = [&h]() { h ^= h << 13; h ^= h >> 17; h ^= h << 5; return (h & 0xFFFFFF) / 16777216.0f; };
+							nxt();
+							if (nxt() > 0.27f) continue;  // no vent in this cell
+							const float vx = (ix + 0.15f + 0.7f * nxt()) * cell, vy = (iy + 0.15f + 0.7f * nxt()) * cell;
+							const float baseRate = 0.4f + 2.6f * nxt() * nxt();  // mostly trickles, a few strong
+							const float burstPhase = nxt() * 20.0f, sizeK = 0.6f + 0.8f * nxt();
+							// Now and then a vent burps a burst.
+							const float cyc = std::fmod(g_ventClock + burstPhase, 14.0f);
+							const float r   = baseRate * (cyc < 1.2f ? 6.0f : 1.0f) * dt;
+							if (u(g_rng) < r)
+								spawn(vx, vy, startZ - u(g_rng) * 80.0f, 10.0f, 1, 0.6f * sizeK, 3.2f * sizeK);
+						}
+				}
+				const float rate = 4.0f * dt;  // a few strays drifting up anywhere
 				for (int k = (u(g_rng) < rate - std::floor(rate)) ? 1 + static_cast<int>(rate) : static_cast<int>(rate); k > 0; --k) {
 					const float ang = u(g_rng) * 6.2832f, rr = 60.0f + u(g_rng) * u(g_rng) * 900.0f;  // more close by
 					const float z = std::min(headZ - 400.0f + u(g_rng) * 500.0f, wz - 20.0f);
@@ -336,7 +363,10 @@ namespace wp::render
 				}
 			}
 			if (g_underActive && a_cfg.underwaterBubbles) {
-				if (!wasActive) spawn(p.x, p.y, headZ - 40.0f, 110.0f, 48, 2.0f, 9.0f);  // diving in
+				if (!wasActive) {
+					spawn(p.x, p.y, headZ - 40.0f, 110.0f, 48, 2.0f, 9.0f);  // diving in
+					g_floorEst = p.z;
+				}
 				g_breathTimer -= dt;
 				if (g_breathTimer <= 0.0f) {  // breathing out every few seconds
 					g_breathTimer = 2.5f + 1.5f * u(g_rng);
@@ -355,7 +385,7 @@ namespace wp::render
 				b.x += std::sin(b.age * 7.0f + b.phase) * b.r * 3.0f * dt;
 				b.y += std::cos(b.age * 6.0f + b.phase) * b.r * 3.0f * dt;
 				b.r *= 1.0f + 0.02f * dt;
-				return b.age > 12.0f || b.z + b.r > surf || !g_underActive;
+				return b.age > 120.0f || b.z + b.r > surf || !g_underActive;
 			});
 		}
 

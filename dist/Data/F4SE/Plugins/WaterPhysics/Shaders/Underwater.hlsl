@@ -152,7 +152,7 @@ float4 main(float4 pos : SV_Position, float2 uv : TEXCOORD0) : SV_Target
 		float  tB = e, rB = 0.0;
 		float3 nB = 0;
 		const int nbs = (int)wpUnder2.w;
-		[loop] for (int q = 0; q < nbs && q < 64; ++q) {
+		[loop] for (int q = 0; q < nbs && q < 128; ++q) {
 			const float4 B  = wpBubbles[q];
 			const float3 oc = cam - B.xyz;
 			const float  bb = dot(oc, dir);
@@ -292,7 +292,7 @@ float4 main(float4 pos : SV_Position, float2 uv : TEXCOORD0) : SV_Target
 	float3 nBest = 0;
 	float  rBest = 0;
 	const int nb = (int)wpUnder2.w;
-	[loop] for (int k = 0; k < nb && k < 64; ++k) {
+	[loop] for (int k = 0; k < nb && k < 128; ++k) {
 		const float4 B  = wpBubbles[k];
 		const float3 oc = cam - B.xyz;
 		const float  b  = dot(oc, dir);
