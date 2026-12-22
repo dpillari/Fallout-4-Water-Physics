@@ -476,7 +476,9 @@ namespace wp::d3d
 				log::info("marked {}S {} as WATER", g_hunt.type, HashStr(g_hunt.selected));
 				MessageBeep(MB_ICONASTERISK);
 			}
-			if (f10 && ctrl) {
+			if (f10 && shift) {
+				render::RequestUnderwaterSnapshot();
+			} else if (f10 && ctrl) {
 				game::CalibrateWaterZ();
 			} else if (f10 && g_capture == Capture::Idle) {
 				g_capture = Capture::Requested;

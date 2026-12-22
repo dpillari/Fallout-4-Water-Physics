@@ -51,6 +51,7 @@ namespace wp::render
 	// Underwater: replaces the game's underwater blur/fog pass while the camera is under water.
 	void        CaptureSceneCamera(ID3D11DeviceContext* a_ctx);  // from a scene draw (water / fog quad)
 	bool        UnderwaterReady();  // shader compiled and the player's head is under a detected surface
+	void        RequestUnderwaterSnapshot();
 	bool        BindUnderwater(ID3D11DeviceContext* a_ctx, ID3D11PixelShader* a_psPtr, Restore& a_r);
 	void        AfterUnderwater(ID3D11DeviceContext* a_ctx, Restore& a_r);
 	std::string UnderwaterStatus();

@@ -14,6 +14,7 @@
 #include <cmath>
 #include <chrono>
 #include <cstring>
+#include <fstream>
 #include <thread>
 #include <format>
 #include <mutex>
@@ -854,8 +855,106 @@ namespace wp::render
 		return g_underPS && g_underActive && Config::Get().underwaterEnabled;
 	}
 
+	// ---------------------------------------------------------------------------------------
+	// Underwater snapshot (Shift+F10): the exact inputs of one underwater pass, saved to disk so
+	// the shader can be run offline on real data. Written once, synchronously (a short hitch).
+	// ---------------------------------------------------------------------------------------
+	namespace
+	{
+		std::atomic<bool> g_snapRequested{ false };
+
+		void SnapTexture(ID3D11DeviceContext* a_ctx, ID3D11ShaderResourceView* a_srv, const std::filesystem::path& a_file, std::string& a_info, const char* a_name)
+		{
+			if (!a_srv) { a_info += std::format("{}: none\n", a_name); return; }
+			D3D11_SHADER_RESOURCE_VIEW_DESC vd{};
+			a_srv->GetDesc(&vd);
+			ComPtr<ID3D11Resource> res;
+			a_srv->GetResource(&res);
+			ComPtr<ID3D11Texture2D> tex;
+			if (FAILED(res.As(&tex))) { a_info += std::format("{}: not a 2D texture (view dim {})\n", a_name, (int)vd.ViewDimension); return; }
+			D3D11_TEXTURE2D_DESC td{};
+			tex->GetDesc(&td);
+			a_info += std::format("{}: {}x{} resource format {} view format {} mips {} array {} samples {} bind 0x{:X}\n", a_name, td.Width, td.Height,
+				(int)td.Format, (int)vd.Format, td.MipLevels, td.ArraySize, td.SampleDesc.Count, td.BindFlags);
+			if (td.SampleDesc.Count > 1) { a_info += "  (multisampled: not saved)\n"; return; }
+			D3D11_TEXTURE2D_DESC sd = td;
+			sd.MipLevels = 1;
+			sd.ArraySize = 1;
+			sd.Usage = D3D11_USAGE_STAGING;
+			sd.BindFlags = 0;
+			sd.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+			sd.MiscFlags = 0;
+			ComPtr<ID3D11Texture2D> st;
+			if (FAILED(g_dev->CreateTexture2D(&sd, nullptr, &st))) { a_info += "  (staging copy failed)\n"; return; }
+			a_ctx->CopySubresourceRegion(st.Get(), 0, 0, 0, 0, tex.Get(), 0, nullptr);
+			D3D11_MAPPED_SUBRESOURCE ms{};
+			if (FAILED(a_ctx->Map(st.Get(), 0, D3D11_MAP_READ, 0, &ms))) { a_info += "  (map failed)\n"; return; }
+			std::ofstream f(a_file, std::ios::binary);
+			f.write(static_cast<const char*>(ms.pData), static_cast<std::streamsize>(ms.RowPitch) * td.Height);
+			a_ctx->Unmap(st.Get(), 0);
+			a_info += std::format("  saved {} (row pitch {})\n", a_file.filename().string(), ms.RowPitch);
+		}
+
+		void SnapBuffer(ID3D11DeviceContext* a_ctx, ID3D11Buffer* a_buf, const std::filesystem::path& a_file, std::string& a_info, const std::string& a_name)
+		{
+			if (!a_buf) { a_info += std::format("{}: none\n", a_name); return; }
+			D3D11_BUFFER_DESC bd{};
+			a_buf->GetDesc(&bd);
+			D3D11_BUFFER_DESC sd{};
+			sd.ByteWidth = bd.ByteWidth;
+			sd.Usage = D3D11_USAGE_STAGING;
+			sd.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+			ComPtr<ID3D11Buffer> st;
+			if (FAILED(g_dev->CreateBuffer(&sd, nullptr, &st))) { a_info += std::format("{}: staging failed\n", a_name); return; }
+			a_ctx->CopyResource(st.Get(), a_buf);
+			D3D11_MAPPED_SUBRESOURCE ms{};
+			if (FAILED(a_ctx->Map(st.Get(), 0, D3D11_MAP_READ, 0, &ms))) { a_info += std::format("{}: map failed\n", a_name); return; }
+			std::ofstream f(a_file, std::ios::binary);
+			f.write(static_cast<const char*>(ms.pData), bd.ByteWidth);
+			a_ctx->Unmap(st.Get(), 0);
+			a_info += std::format("{}: {} bytes -> {}\n", a_name, bd.ByteWidth, a_file.filename().string());
+		}
+
+		void TakeUnderwaterSnapshot(ID3D11DeviceContext* a_ctx)
+		{
+			const auto stamp = std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch()).count();
+			const auto dir = log::BaseDir() / std::format("snapshot_{}", stamp);
+			std::error_code ec;
+			std::filesystem::create_directories(dir, ec);
+			std::string info = "WaterPhysics underwater snapshot (inputs of the underwater pass, before our overrides)\n";
+			D3D11_VIEWPORT vp{};
+			UINT nvp = 1;
+			a_ctx->RSGetViewports(&nvp, &vp);
+			info += std::format("viewport {} {} {}x{}\n", vp.TopLeftX, vp.TopLeftY, vp.Width, vp.Height);
+			ID3D11ShaderResourceView* srv[8]{};
+			a_ctx->PSGetShaderResources(0, 8, srv);
+			for (int i = 0; i < 8; ++i) {
+				SnapTexture(a_ctx, srv[i], dir / std::format("t{}.bin", i), info, std::format("t{}", i).c_str());
+				if (srv[i]) srv[i]->Release();
+			}
+			ID3D11Buffer* cbs[14]{};
+			a_ctx->PSGetConstantBuffers(0, 14, cbs);
+			for (int i = 0; i < 14; ++i) {
+				SnapBuffer(a_ctx, cbs[i], dir / std::format("cb{}.bin", i), info, std::format("cb{}", i));
+				if (cbs[i]) cbs[i]->Release();
+			}
+			SnapBuffer(a_ctx, g_camCopy.Get(), dir / "cb12_watercopy.bin", info, "cb12 copied from the water draw");
+			SnapBuffer(a_ctx, g_cb.Get(), dir / "cb11_ours.bin", info, "our cbuffer (b11)");
+			SnapBuffer(a_ctx, g_sunCB.Get(), dir / "cb3_sun.bin", info, "sun copy (b3)");
+			Vec3 pl{}, cn{};
+			if (game::GetPlayerPosition(pl)) info += std::format("player feet {} {} {}\n", pl.x, pl.y, pl.z);
+			if (game::GetCameraPosition(cn)) info += std::format("game camera node {} {} {}\n", cn.x, cn.y, cn.z);
+			info += std::format("water surface {}\n", g_underWaterZ);
+			std::ofstream(dir / "info.txt") << info;
+			log::info("underwater snapshot saved to {}", dir.string());
+		}
+	}
+
+	void RequestUnderwaterSnapshot() { g_snapRequested = true; log::info("underwater snapshot requested (taken on the next underwater frame)"); }
+
 	bool BindUnderwater(ID3D11DeviceContext* a_ctx, ID3D11PixelShader* a_psPtr, Restore& a_r)
 	{
+		if (g_snapRequested.exchange(false) && g_dev) TakeUnderwaterSnapshot(a_ctx);
 		if (!g_cb || !g_sunCB || !Config::Get().underwaterEnabled) return false;
 		ID3D11PixelShader* ps = nullptr;
 		{
