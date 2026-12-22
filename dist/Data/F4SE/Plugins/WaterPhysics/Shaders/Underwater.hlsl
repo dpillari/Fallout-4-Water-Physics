@@ -147,6 +147,35 @@ float4 main(float4 pos : SV_Position, float2 uv : TEXCOORD0) : SV_Target
 		float3 o = col.rgb * lerp(1.0, filt, 0.35);
 		o = o * Tm + far * (1.0 - Tm);
 		if (debugView == 8) return float4(1.0 - Tm.g, frac(k), 0.0, 1.0);  // R = fog amount, G = distance bands
+
+		// ---- bubbles ([Underwater] Bubbles=1): small 3D spheres in the water, ray-traced ----
+		float  tB = e, rB = 0.0;
+		float3 nB = 0;
+		const int nbs = (int)wpUnder2.w;
+		[loop] for (int q = 0; q < nbs && q < 64; ++q) {
+			const float4 B  = wpBubbles[q];
+			const float3 oc = cam - B.xyz;
+			const float  bb = dot(oc, dir);
+			const float  hh = bb * bb - (dot(oc, oc) - B.w * B.w);
+			if (hh <= 0.0) continue;
+			const float th = -bb - sqrt(hh);
+			if (th > 1.0 && th < tB) { tB = th; nB = normalize(cam + dir * th - B.xyz); rB = B.w; }
+		}
+		if (rB > 0.0) {
+			const float  facing = saturate(dot(-dir, nB));
+			const float  rim    = pow(1.0 - facing, 2.5);
+			const float3 sunW   = SunWorld();
+			const float  spec   = pow(saturate(dot(reflect(dir, nB), sunW)), 60.0) * smoothstep(0.02, 0.2, sunW.z);
+			// The scene behind, slightly bent by the bubble.
+			const float2 luv    = clamp(suv + nB.xy * 0.006 * saturate(rB * 40.0 / tB), 0.001, 0.999);
+			float3 behind = t0.SampleLevel(s0, luv, 0).rgb * lerp(1.0, filt, 0.35);
+			behind = behind * Tm + far * (1.0 - Tm);
+			float3 bub = lerp(behind * 1.15, fc * 3.0 + gL * 2.0, rim * 0.85) + spec * gL * 6.0;
+			// Fogged by its own distance, so far bubbles fade into the murk.
+			const float3 Tb = exp(-float3(1.6, 1.0, 0.85) * (tB / max(wpUnder.z, 50.0)) * 1.2);
+			bub = bub * Tb + far * (1.0 - Tb);
+			o = lerp(o, bub, saturate(0.35 + 0.65 * rim + 0.5 * spec) * smoothstep(12.0, 40.0, tB));
+		}
 		return float4(o, 1.0);
 	}
 
