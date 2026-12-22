@@ -102,6 +102,9 @@ Engine-specific items in `src/plugin/GameGlue.cpp`:
 - `Damping`: lower values make ripples die faster.
 - `DisplacementScale`: wake strength.
 - `HeightScale`: vertex lift amount (and the input to normals).
+- `PhysicalSunAndFresnel` (`[Look]`): physically based reflections (about 2% looking straight down,
+  a mirror at grazing angles) and a microfacet sun highlight whose softness follows the waves.
+  Tune with `ReflectionStrength`, `SunHighlight` and `SurfaceRoughness`; 0 = the game's own.
 
 ## Building locally (optional)
 

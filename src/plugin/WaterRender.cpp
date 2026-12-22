@@ -55,6 +55,7 @@ namespace wp::render
 			float sunC[4];         // sun colour x strength
 			float cam[4];          // camera world position, depth darkness (0 = camera unknown)
 			float extra[4];        // x: underwater camera source (0 auto/matrix, 1 game camera node, 2 PosAdjust only)
+			float look2[4];        // physical sun + Fresnel: on (0..1), reflection strength, sun highlight strength, surface roughness
 		};
 
 		struct Blast { float x, y, start, height; };
@@ -181,6 +182,10 @@ namespace wp::render
 			d.look[0] = cfg.glitterStrength;
 			d.look[1] = cfg.glitterSharpness;
 			d.look[2] = cfg.subsurfaceStrength;
+			d.look2[0] = cfg.physicalSun ? 1.0f : 0.0f;
+			d.look2[1] = cfg.reflectionStrength;
+			d.look2[2] = cfg.sunHighlight;
+			d.look2[3] = cfg.surfaceRoughness;
 			d.sss[0] = cfg.subsurfaceColor[0];
 			d.sss[1] = cfg.subsurfaceColor[1];
 			d.sss[2] = cfg.subsurfaceColor[2];

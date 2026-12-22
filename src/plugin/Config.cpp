@@ -116,6 +116,10 @@ namespace wp
 
 		glitterStrength = ReadF("Look", "GlitterStrength", glitterStrength);
 		glitterSharpness = ReadF("Look", "GlitterSharpness", glitterSharpness);
+		physicalSun = ReadB("Look", "PhysicalSunAndFresnel", physicalSun);
+		reflectionStrength = ReadF("Look", "ReflectionStrength", reflectionStrength);
+		sunHighlight = ReadF("Look", "SunHighlight", sunHighlight);
+		surfaceRoughness = ReadF("Look", "SurfaceRoughness", surfaceRoughness);
 		subsurfaceStrength = ReadF("Look", "SubsurfaceStrength", subsurfaceStrength);
 		{
 			std::stringstream ss(ReadStr("Look", "SubsurfaceColor", ""));

@@ -40,12 +40,14 @@ cbuffer WaterPhysicsCB : register(WP_CB_REG)
 	float4 wpSunC;      // sunlight colour x strength, underwater debug view (0 = off)
 	float4 wpCam;       // camera world position (from the game), valid; w>0: depth darkness (units)
 	float4 wpExtra;     // x: underwater camera source (0 matrix, 1 game camera node, 2 PosAdjust)
+	float4 wpLook2;     // physical sun + Fresnel: x on (0..1 blend with vanilla), y reflection strength, z sun highlight strength, w surface roughness
 };
 
 // Per-pixel values handed from the normal hook to the end-of-shader effects.
 static float3 wpN     = float3(0, 0, 1);  // final world-space water normal
 static float2 wpXY    = float2(0, 0);     // world XY of this pixel
 static bool   wpHaveN = false;
+static float3 wpV     = float3(0, 0, 1);  // world-space direction from the water towards the camera
 static float  wpSceneDist = 0.0;          // camera -> scene behind the water (captured from the game)
 static bool   wpHaveDepth = false;
 
@@ -297,6 +299,63 @@ float3 WP_Caustics(float3 color, float3 surfRel, float3 sunLight)
 	return color * max(1.0 + wpCaustic.x * fade * (I * 1.8 - 0.15) * tint, 0.0);
 }
 
+// ---- Physical Fresnel and sun highlight ------------------------------------------------
+// Water reflects ~2% looking straight down (index of refraction 1.333) and becomes a mirror
+// at grazing angles. The game multiplies its Fresnel by the water type's "reflection amount"
+// (0.2 for most water), so it never reflects more than ~20% even at the horizon.
+// Roughness: the surface roughness from the INI, plus the slope variation of ripples that
+// are too small to see at this distance (from how fast the normal changes between pixels).
+// Distant water turns glossy-blurry instead of shimmering, and the sun's reflection stretches
+// into a long glittering path.
+static const float WP_F0 = 0.02;
+
+float WP_Alpha(float3 n)
+{
+	const float  a0  = clamp(wpLook2.w, 0.01, 1.0);
+	const float2 dx  = ddx(n.xy), dy = ddy(n.xy);
+	const float  var = dot(dx, dx) + dot(dy, dy);
+	return sqrt(saturate(a0 * a0 + min(2.0 * var, 0.5)));  // GGX alpha (= roughness^2 convention: alpha)
+}
+
+// vanillaF: the game's Fresnel x reflection amount, used when the feature is off.
+float WP_Fresnel(float vanillaF)
+{
+	if (!wpHaveN || wpLook2.x <= 0.0 || wpParams.w <= 0.0) return vanillaF;
+	const float NoV   = saturate(dot(wpN, wpV));
+	const float rough = sqrt(WP_Alpha(wpN));
+	// Rough water reflects less at grazing angles (waves hide each other).
+	const float Fmax  = max(1.0 - rough, WP_F0);
+	const float F     = WP_F0 + (Fmax - WP_F0) * pow(1.0 - NoV, 5.0);
+	return lerp(vanillaF, saturate(F * wpLook2.y), saturate(wpLook2.x));
+}
+
+// vanillaSpec: the game's sun highlight (power curve x specular magnitude + sparkle).
+// toCam / r0-r2 / sunDir / sunCol: same space and inputs as the game's own highlight.
+float3 WP_SunSpecular(float3 vanillaSpec, float3 toCam, float4 r0, float4 r1, float4 r2, float4 sunDir, float4 sunCol)
+{
+	if (!wpHaveN || wpLook2.x <= 0.0 || wpParams.w <= 0.0) return vanillaSpec;
+	const float4 n4  = float4(wpN, 1.0);
+	const float3 N   = normalize(float3(dot(r0, n4), dot(r1, n4), dot(r2, n4)));
+	const float3 V   = normalize(toCam);
+	const float3 L   = normalize(sunDir.xyz);
+	const float3 H   = normalize(L + V);
+	const float  NoL = saturate(dot(N, L));
+	const float  NoV = max(dot(N, V), 1e-3);
+	const float  NoH = saturate(dot(N, H));
+	const float  VoH = saturate(dot(V, H));
+	const float  a   = WP_Alpha(wpN);
+	const float  a2  = a * a;
+	const float  dd  = NoH * NoH * (a2 - 1.0) + 1.0;
+	const float  D   = a2 / (3.14159265 * dd * dd);                         // GGX distribution
+	const float  k   = a * 0.5;
+	const float  G   = (NoL / (NoL * (1.0 - k) + k)) * (NoV / (NoV * (1.0 - k) + k));  // Smith shadowing
+	const float  F   = WP_F0 + (1.0 - WP_F0) * pow(1.0 - VoH, 5.0);
+	const float  spec = D * G * F / (4.0 * NoV);                           // x NoL already folded in
+	const float3 sun = sunCol.rgb * max(sunDir.w, 0.0);
+	const float3 ours = sun * spec * wpLook2.z * (NoL > 0.0 ? 1.0 : 0.0);
+	return lerp(vanillaSpec, ours, saturate(wpLook2.x));
+}
+
 // End-of-shader look: sun glitter + light through the waves (subsurface tint).
 // Uses the game's own sun: sunDir = cb0[2] (xyz dir, w intensity), sunCol = cb0[3].
 // toCam / viewRows reproduce the game's specular space (normal -> cb12 rows).
@@ -310,7 +369,7 @@ float3 WP_SunEffects(float3 toCam, float4 r0, float4 r1, float4 r2, float4 sunDi
 	const float3 sun = sunCol.rgb * max(sunDir.w, 0.0);
 
 	// Glitter: a very sharp second highlight; rippled normals turn it into sparkles.
-	const float glint = pow(s, max(wpLook.y, 1.0)) * wpLook.x;
+	const float glint = pow(s, max(wpLook.y, 1.0)) * wpLook.x * (1.0 - saturate(wpLook2.x));  // the physical highlight replaces it
 
 	// Light through wave crests: strongest on raised water seen against the sun.
 	float2 sl;

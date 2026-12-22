@@ -89,7 +89,7 @@ void main(float4 in_v0 : SV_POSITION,
   // >>> WaterPhysics
   float2 wpWorldXY = v1.xy + cb12[35].xy;  // camera-relative position + camera position
   r2.xyz = WP_PerturbNormal(r2.xyz, wpWorldXY);
-  wpN = r2.xyz; wpXY = wpWorldXY; wpHaveN = true;
+  wpN = r2.xyz; wpXY = wpWorldXY; wpHaveN = true; wpV = normalize(-v1.xyz);
   // <<< WaterPhysics
   r0.x = r2.z * 0.0625;
   r0.xy = r2.xy * r0.xx;
@@ -158,7 +158,8 @@ void main(float4 in_v0 : SV_POSITION,
   r0.x = r0.y * r0.x;
   r0.y = -cb1[13].z + 1.0;
   r0.x = r0.y * r0.x + cb1[13].z;
-  r0.x = r0.x * cb1[8].y;
+  // >>> WaterPhysics physical Fresnel
+  r0.x = WP_Fresnel(r0.x * cb1[8].y);
   r0.xyz = r0.xxx * r5.xyz + r1.xzw;
   r0.xyz = -r4.xyz + r0.xyz;
   r0.xyz = r0.www * r0.xyz + r4.xyz;
@@ -190,7 +191,8 @@ void main(float4 in_v0 : SV_POSITION,
   r4.xyz = r1.zzz * r2.xyz;
   r2.xyz = r0.www * r2.xyz;
   r2.xyz = r2.xyz * cb1[10].zzz;
-  r2.xyz = r4.xyz * cb1[1].www + r2.xyz;
+  // >>> WaterPhysics physical sun highlight
+  r2.xyz = WP_SunSpecular(r4.xyz * cb1[1].www + r2.xyz, normalize(-v6.xyz), cb12[0], cb12[1], cb12[2], cb0[2], cb0[3]);
   r0.xyz = r0.xyz + r2.xyz;
   r2.xyz = -r0.xyz + r3.xyz;
   r0.w = -cb1[11].x + 1.0;

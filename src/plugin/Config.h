@@ -59,6 +59,10 @@ namespace wp
 		// [Look] sun glitter and light through the waves
 		float glitterStrength{ 4.0f };
 		float glitterSharpness{ 2500.0f };
+		bool  physicalSun{ true };          // physical Fresnel + sun highlight (replaces the game's and the glitter)
+		float reflectionStrength{ 1.0f };   // 1 = physically correct reflections
+		float sunHighlight{ 0.5f };         // brightness of the sun's reflection
+		float surfaceRoughness{ 0.06f };    // 0.02 glassy calm water ... 0.15 choppy
 		float subsurfaceStrength{ 1.2f };
 		float subsurfaceColor[3]{ 0.10f, 0.55f, 0.45f };
 

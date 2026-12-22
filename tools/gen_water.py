@@ -4,6 +4,7 @@ Usage:
   python ba2.py "Fallout4 - Shaders.ba2" extracted
   python gen_water.py extracted/ShadersFX/Shaders011.fxp out
   (copy out/Shaders/replace/* and the two lines of out/ini_lines.txt into the mod)
+  python patch_sun.py out/Shaders/replace   (physical Fresnel + sun highlight hooks)
 
 Outputs (to argv[2]):
   Shaders/replace/vs_<HASH>.hlsl, ps_<HASH>.hlsl  - decompiled + physics injected

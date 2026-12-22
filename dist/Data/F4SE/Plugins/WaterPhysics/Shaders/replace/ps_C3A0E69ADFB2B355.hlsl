@@ -144,7 +144,7 @@ void main(float4 in_v0 : SV_POSITION,
   // >>> WaterPhysics
   float2 wpWorldXY = v1.xy + cb12[35].xy;  // camera-relative position + camera position
   r2.xyz = WP_PerturbNormal(r2.xyz, wpWorldXY);
-  wpN = r2.xyz; wpXY = wpWorldXY; wpHaveN = true;
+  wpN = r2.xyz; wpXY = wpWorldXY; wpHaveN = true; wpV = normalize(-v1.xyz);
   // <<< WaterPhysics
   r2.w = saturate(dot(-r0.xyz, r2.xyz));
   r2.w = -r2.w + 1.0;
@@ -239,7 +239,8 @@ void main(float4 in_v0 : SV_POSITION,
   r2.y = r2.y * cb0[2].w;
   r6.xyz = -r5.xyz + cb0[3].xyz;
   r5.xyz = r2.yyy * r6.xyz + r5.xyz;
-  r2.y = r2.w * cb1[8].y;
+  // >>> WaterPhysics physical Fresnel
+  r2.y = WP_Fresnel(r2.w * cb1[8].y);
   r0.xyz = r0.xyz + -r1.xyw;
   r0.xyz = r2.yyy * r0.xyz + r1.xyw;
   r0.xyz = -r3.xyz + r0.xyz;
