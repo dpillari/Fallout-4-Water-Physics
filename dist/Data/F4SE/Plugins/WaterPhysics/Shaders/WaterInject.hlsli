@@ -39,6 +39,7 @@ cbuffer WaterPhysicsCB : register(WP_CB_REG)
 	float4 wpSunW;      // sun direction in world space (towards the sun), valid (0/1)
 	float4 wpSunC;      // sunlight colour x strength, underwater debug view (0 = off)
 	float4 wpCam;       // camera world position (from the game), valid; w>0: depth darkness (units)
+	float4 wpExtra;     // x: underwater camera source (0 matrix, 1 game camera node, 2 PosAdjust)
 };
 
 // Per-pixel values handed from the normal hook to the end-of-shader effects.

@@ -53,6 +53,7 @@ namespace wp::render
 			float sunW[4];         // world sun direction, valid
 			float sunC[4];         // sun colour x strength
 			float cam[4];          // camera world position, depth darkness (0 = camera unknown)
+			float extra[4];        // x: underwater camera source (0 auto/matrix, 1 game camera node, 2 PosAdjust only)
 		};
 
 		struct Blast { float x, y, start, height; };
@@ -78,6 +79,10 @@ namespace wp::render
 		ComPtr<ID3D11Buffer>            g_sceneCB12;
 		std::uint64_t                   g_frameNo{ 0 };
 		std::uint64_t                   g_camCopyFrame{ ~0ull };
+		ComPtr<ID3D11Buffer>            g_camStage;         // CPU readback of the scene camera (log only)
+		int                             g_camStageState{ 0 };  // 0 idle, >0 frames since copy
+		float                           g_dbgPosAdj[3]{}, g_dbgEye[3]{};
+		bool                            g_dbgCamValid{ false };
 		std::string                     g_camSource{ "none" };
 		std::vector<Blast> g_blasts;  // render thread only
 
@@ -209,6 +214,7 @@ namespace wp::render
 				d.sunW[3] = 1.0f;
 			}
 			d.sunC[3] = static_cast<float>(cfg.underwaterDebug);
+			d.extra[0] = static_cast<float>(cfg.underwaterCameraSource);
 			if (Vec3 c; game::GetCameraPosition(c)) {
 				d.cam[0] = c.x;
 				d.cam[1] = c.y;
@@ -674,6 +680,32 @@ namespace wp::render
 					const D3D11_BOX box{ 0, 0, 0, bd.ByteWidth, 1, 1 };
 					a_ctx->CopySubresourceRegion(g_camCopy.Get(), 0, 0, 0, 0, cb12, 0, &box);
 					g_camCopyFrame = g_frameNo;
+					// Every ~second read the camera back on the CPU (a few frames later, no stall) for the log.
+					if (!g_camStage || g_camStageState == 0) {
+						D3D11_BUFFER_DESC sd{};
+						sd.ByteWidth = bd.ByteWidth;
+						sd.Usage = D3D11_USAGE_STAGING;
+						sd.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+						if (!g_camStage) g_dev->CreateBuffer(&sd, nullptr, &g_camStage);
+						if (g_camStage && (g_frameNo % 60) == 0) {
+							a_ctx->CopySubresourceRegion(g_camStage.Get(), 0, 0, 0, 0, cb12, 0, &box);
+							g_camStageState = 1;
+						}
+					} else if (++g_camStageState > 3) {
+						D3D11_MAPPED_SUBRESOURCE ms{};
+						if (SUCCEEDED(a_ctx->Map(g_camStage.Get(), 0, D3D11_MAP_READ, D3D11_MAP_FLAG_DO_NOT_WAIT, &ms))) {
+							const float* f = static_cast<const float*>(ms.pData);
+							auto at = [f](int r, int c) { return f[r * 4 + c]; };
+							const float w = at(23, 2);
+							for (int i = 0; i < 3; ++i) {
+								g_dbgPosAdj[i] = at(35, i);
+								g_dbgEye[i] = std::abs(w) > 1e-6f ? at(20 + i, 2) / w : 0.0f;
+							}
+							g_dbgCamValid = true;
+							a_ctx->Unmap(g_camStage.Get(), 0);
+							g_camStageState = 0;
+						} else if (g_camStageState > 30) g_camStageState = 0;
+					}
 				}
 				g_sceneCB12 = cb12;
 			}
@@ -882,8 +914,20 @@ namespace wp::render
 	{
 		game::SunInfo s;
 		const bool    sun = game::GetSun(s);
-		return std::format("underwater: {} (surface {:.0f}, {}) passes={} bubbles={} | camera: {} | sun {}", g_underActive ? "yes" : "no", g_underWaterZ,
-			game::PlayerWaterDebug(), g_underDraws.exchange(0), g_bubbles.size(), g_camSource,
+		std::string camDbg = "camera readback: none yet";
+		{
+			Vec3 pl{}, cn{};
+			const bool hp = game::GetPlayerPosition(pl), hc = game::GetCameraPosition(cn);
+			if (g_dbgCamValid) {
+				const float sx = g_dbgPosAdj[0] + g_dbgEye[0], sy = g_dbgPosAdj[1] + g_dbgEye[1], sz = g_dbgPosAdj[2] + g_dbgEye[2];
+				camDbg = std::format("shader camera (PosAdjust+eye) {:.0f} {:.0f} {:.0f} [PosAdjust {:.0f} {:.0f} {:.0f}, eye {:.1f} {:.1f} {:.1f}]", sx, sy, sz,
+					g_dbgPosAdj[0], g_dbgPosAdj[1], g_dbgPosAdj[2], g_dbgEye[0], g_dbgEye[1], g_dbgEye[2]);
+				if (hc) camDbg += std::format(" | game camera node {:.0f} {:.0f} {:.0f} (off by {:.0f})", cn.x, cn.y, cn.z, std::hypot(sx - cn.x, sy - cn.y, sz - cn.z));
+				if (hp) camDbg += std::format(" | player feet {:.0f} {:.0f} {:.0f} (shader camera to player {:.0f})", pl.x, pl.y, pl.z, std::hypot(sx - pl.x, sy - pl.y));
+			}
+		}
+		return std::format("underwater: {} (surface {:.0f}, {}) passes={} bubbles={} | camera: {} | {} | sun {}", g_underActive ? "yes" : "no", g_underWaterZ,
+			game::PlayerWaterDebug(), g_underDraws.exchange(0), g_bubbles.size(), g_camSource, camDbg,
 			sun ? std::format("dir {:.2f} {:.2f} {:.2f} colour {:.2f} {:.2f} {:.2f}", s.dir[0], s.dir[1], s.dir[2], s.color[0], s.color[1], s.color[2]) : std::string("not found"));
 	}
 

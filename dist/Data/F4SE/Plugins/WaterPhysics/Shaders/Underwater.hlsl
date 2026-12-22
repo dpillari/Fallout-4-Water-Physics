@@ -88,6 +88,9 @@ float4 main(float4 pos : SV_Position, float2 uv : TEXCOORD0) : SV_Target
 	// The eye, from the inverse projection (exact); the game's camera node only as a fallback.
 	const bool   eyeOk  = all(abs(eyeRel) < 1000.0) && abs(eyeH.w) > 1e-6;
 	float3       cam    = eyeOk ? cb12[35].xyz + eyeRel : (wpCam.w > 0.0 ? wpCam.xyz : cb12[35].xyz);
+	const int    camSrc = (int)wpExtra.x;
+	if (camSrc == 1 && wpCam.w > 0.0) cam = wpCam.xyz;
+	else if (camSrc == 2) cam = cb12[35].xyz;
 	const float  camZRaw = cam.z;
 	cam.z = min(cam.z, waterZ - 2.0);  // this pass only runs with the camera under water
 
