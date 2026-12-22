@@ -231,12 +231,18 @@ namespace wp::render
 			d.under2[1] = cfg.underwaterGodRays;
 			d.under2[2] = cfg.underwaterDistortion;
 			{
-				// The 128 bubbles nearest the camera.
+				// The 128 bubbles nearest the point halfway between the camera and the player (in third
+				// person that covers the player and NPCs, not just the lens). Bubbles still below the
+				// lowest point the player has reached are probably underground: skip them.
 				std::vector<const Bubble*> closest;
 				closest.reserve(g_bubbles.size());
-				for (const auto& b : g_bubbles) closest.push_back(&b);
-				Vec3 pp{};
-				const bool havePos = game::GetCameraPosition(pp) || game::GetPlayerPosition(pp);
+				for (const auto& b : g_bubbles)
+					if (b.z > g_floorEst - 15.0f) closest.push_back(&b);
+				Vec3 pp{}, cpos{}, ppos{};
+				const bool hc = game::GetCameraPosition(cpos), hp = game::GetPlayerPosition(ppos);
+				if (hc && hp) pp = Vec3{ (cpos.x + ppos.x) * 0.5f, (cpos.y + ppos.y) * 0.5f, (cpos.z + ppos.z + 100.0f) * 0.5f };
+				else pp = hc ? cpos : ppos;
+				const bool havePos = hc || hp;
 				if (havePos && closest.size() > 128) {
 					std::nth_element(closest.begin(), closest.begin() + 128, closest.end(), [&](const Bubble* a, const Bubble* b) {
 						return std::hypot(a->x - pp.x, a->y - pp.y, a->z - pp.z) < std::hypot(b->x - pp.x, b->y - pp.y, b->z - pp.z);
@@ -337,7 +343,7 @@ namespace wp::render
 					constexpr float cell = 380.0f;
 					constexpr int   reach = 4;  // cells each way (~1500 units)
 					const int cx = static_cast<int>(std::floor(p.x / cell)), cy = static_cast<int>(std::floor(p.y / cell));
-					const float startZ = std::min(g_floorEst, p.z) - 250.0f;
+					const float startZ = std::min(g_floorEst, p.z) - 40.0f;  // just under the floor: out within a second or two
 					for (int iy = cy - reach; iy <= cy + reach; ++iy)
 						for (int ix = cx - reach; ix <= cx + reach; ++ix) {
 							std::uint32_t h = static_cast<std::uint32_t>(ix) * 73856093u ^ static_cast<std::uint32_t>(iy) * 19349663u;
@@ -351,7 +357,7 @@ namespace wp::render
 							const float cyc = std::fmod(g_ventClock + burstPhase, 14.0f);
 							const float r   = baseRate * (cyc < 1.2f ? 6.0f : 1.0f) * dt;
 							if (u(g_rng) < r)
-								spawn(vx, vy, startZ - u(g_rng) * 80.0f, 10.0f, 1, 0.6f * sizeK, 3.2f * sizeK);
+								spawn(vx, vy, startZ - u(g_rng) * 30.0f, 10.0f, 1, 0.6f * sizeK, 3.2f * sizeK);
 						}
 				}
 				const float rate = 4.0f * dt;  // a few strays drifting up anywhere
