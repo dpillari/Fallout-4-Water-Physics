@@ -380,7 +380,8 @@ namespace wp::game
 	{
 		const int t = g_dbgHasType.load();
 		return t < 0 ? std::string("game water: n/a") :
-		               std::format("game water: {:.0f} ({})", g_dbgField.load(), t ? "in water type" : "no water type");
+		               (g_dbgField.load() < -1.0e8f ? std::string("game water: none") :
+		                   std::format("game water: {:.0f} ({})", g_dbgField.load(), t ? "in water type" : "no water type"));
 	}
 
 	bool GetCameraPosition(Vec3& a_out)

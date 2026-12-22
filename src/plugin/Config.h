@@ -100,7 +100,7 @@ namespace wp
 			{ 1.5f, 60.0f, 300.0f, 0.4f, 1.1f, 0.05f },     // Swamp
 			{ 7.0f, 80.0f, 550.0f, 1.3f, 1.6f, 0.06f },     // River
 			{ 12.0f, 120.0f, 1000.0f, 0.8f, 1.8f, 0.05f },  // Lake
-			{ 45.0f, 250.0f, 3000.0f, 1.0f, 2.2f, 0.08f },  // Ocean
+			{ 80.0f, 300.0f, 4500.0f, 0.9f, 2.3f, 0.09f },  // Ocean
 		} };
 		std::vector<WaterTypeOverride> waterTypeOverrides;
 

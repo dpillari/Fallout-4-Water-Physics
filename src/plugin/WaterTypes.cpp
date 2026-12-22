@@ -88,11 +88,16 @@ namespace wp::watertype
 			const float vis = d.underwaterFogDistFar;
 			const char* why = "";
 			bool        sea = false;
+			bool        worldWater = false;
+			float       seaHeight = 0.0f, cellHeight = 0.0f;
 			if (a_cell && a_cell->IsExterior() && a_cell->worldSpace) {
-				// The worldspace's own water at its sea level = the open sea / harbour.
+				// The worldspace's own water (its default, which is the game's default water when
+				// the worldspace names none) at its sea level = the open sea, harbour and tidal rivers.
 				auto* ws = a_cell->worldSpace;
-				const bool worldWater = ws->worldWater == a_w;
-				const bool seaLevel = std::fabs(a_cell->waterHeight - ws->defaultWaterHeight) < 64.0f;
+				worldWater = ws->GetWaterType() == a_w;
+				seaHeight = ws->defaultWaterHeight;
+				cellHeight = a_cell->waterHeight;
+				const bool seaLevel = std::fabs(cellHeight - seaHeight) < 64.0f || !std::isfinite(seaHeight);
 				sea = worldWater && seaLevel;
 			}
 
@@ -100,10 +105,6 @@ namespace wp::watertype
 				out.cls = WaterClass::Calm, why = "indoors";
 			} else if (sea) {
 				out.cls = WaterClass::Ocean, why = "worldspace sea at sea level";
-			} else if (a_w->contactSpell && vis < 900.0f) {
-				out.cls = WaterClass::Swamp, why = "harmful and murky";
-			} else if (a_w->contactSpell) {
-				out.cls = WaterClass::Pond, why = "harmful (radioactive/toxic pool)";
 			} else if (vis > 0.0f && vis < 600.0f && energy < 1.2f) {
 				out.cls = WaterClass::Swamp, why = "murky and still";
 			} else if (scroll > 0.06f) {
@@ -115,9 +116,10 @@ namespace wp::watertype
 			} else {
 				out.cls = WaterClass::Lake, why = "open water";
 			}
-			log::info("water type {} -> {} ({}; wave energy {:.2f}, surface speed {:.3f}, visibility {:.0f}, max depth {:.0f}). "
+			log::info("water type {} -> {} ({}; wave energy {:.2f}, surface speed {:.3f}, visibility {:.0f}, max depth {:.0f}, "
+					  "worldspace water {}, water height {:.0f} / sea level {:.0f}). "
 					  "Wrong? Add  {}:{:06X}=Pond  (or Calm/Swamp/River/Lake/Ocean) to [WaterTypes] Overrides=",
-				out.label, ClassName(out.cls), why, energy, scroll, vis, d.maxDepth, file, local);
+				out.label, ClassName(out.cls), why, energy, scroll, vis, d.maxDepth, worldWater ? "yes" : "no", cellHeight, seaHeight, file, local);
 			return out;
 		}
 

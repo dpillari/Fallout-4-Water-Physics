@@ -4,6 +4,7 @@
 #include "GameGlue.h"
 #include "Log.h"
 #include "WaterRender.h"
+#include "WaterTypes.h"
 
 #include <Windows.h>
 #include <d3d11shader.h>
@@ -754,6 +755,7 @@ namespace wp::d3d
 			log::info("water planes on screen (world z): [{}] | player water height used: {:.0f} | NPCs in water: {}", planes,
 				havePlayer ? game::GetWaterHeight(p, cfg.waterZ) : 0.0f, game::ActorsInWater());
 			log::info("{}", render::UnderwaterStatus());
+			log::info("{}", watertype::Status());
 			log::info("status: frames={} draws={} shader-binds={} | shaders seen={} (unique {}) | water shaders created by game: VS {}/{} PS {}/{} | "
 					  "water binds={} water draws={} injected={} tessellated={} | replacements ready VS {} PS {} tess {} | inject={} | player {}",
 				g_frames.load(), g_draws.exchange(0), g_shaderSets.exchange(0), g_shadersCreated.load(), recorded, waterVSKnown, cfg.waterVS.size(),
