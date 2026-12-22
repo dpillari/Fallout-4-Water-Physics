@@ -154,6 +154,17 @@ float4 main(float4 pos : SV_Position, float2 uv : TEXCOORD0) : SV_Target
 		// Only smooth fades: with camera distance (like the fog), with depth below the surface,
 		// and by how much the ground faces up. No on/off tests, so no edges.
 		float cDbg = 0.0;
+		// World position of the scene: the game's own linear depth (what its fog compares against
+		// fog distances in game units) along this pixel's view direction. No extra scale.
+		const float  linW = (eLin > 0.00001) ? cb2[2].w / (eLin * cb2[2].z + cb2[2].y) : 1e5;
+		const float  eW   = sky ? 1e5 : linW / max(dot(dir, fwd), 0.05);
+		const float3 relW = dir * eW;
+		const float3 Pw   = cam + relW;
+		if (debugView == 2) {  // world grid: should lie flat on the ground and stay put as the camera moves
+			const float2 g = frac(Pw.xy / 100.0);
+			const float  b = frac(max(waterZ - Pw.z, 0.0) / 100.0);
+			return float4(g.x, g.y, b, 1.0) * (sky ? 0.0 : 1.0);
+		}
 		if (wpUnder2.x > 0.0 && !sky) {
 			const float3 sW    = SunWorld();
 			const float3 sRGB  = wpSunW.w > 0.0 ? max(wpSunC.rgb, 0.0) : max(wpSunCol.rgb, 0.0) * max(wpSunDir.w, 0.0);
@@ -161,9 +172,7 @@ float4 main(float4 pos : SV_Position, float2 uv : TEXCOORD0) : SV_Target
 			const float3 sTint = (sm > 1e-4 ? sRGB / sm : 0.0) * saturate(sm * 1.5) * smoothstep(0.02, 0.2, sW.z);
 			const float2 sH    = sW.xy * (1.0 / 1.333);                         // refracted sunlight
 			const float2 lean  = sH / sqrt(max(1.0 - dot(sH, sH), 0.05));
-			const float3 relP  = dir * e;
-			const float3 Pw    = cam + relP;
-			float3 Nn = normalize(cross(ddx(relP), ddy(relP)));
+			float3 Nn = normalize(cross(ddx(relW), ddy(relW)));
 			Nn = dot(Nn, dir) > 0.0 ? -Nn : Nn;
 			const float  up    = smoothstep(0.1, 0.7, Nn.z);
 			const float  bel   = max(waterZ - Pw.z, 0.0);
