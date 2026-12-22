@@ -95,12 +95,15 @@ jobs:
           name: WaterPhysics-mod
           path: dist/
 
-      - name: Publish release (latest build of main)
-        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+      - name: Publish release (main = latest, other branches = test pre-release)
+        if: github.event_name == 'push'
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release delete latest --yes --cleanup-tag 2>$null
-          $notes = "Automatic build of $($env:GITHUB_SHA.Substring(0,7)). Install WaterPhysics.zip with your mod manager (it contains Data/...), and make sure WaterPhysics.esl is enabled."
-          gh release create latest WaterPhysics.zip --title "WaterPhysics (latest build)" --notes $notes --target $env:GITHUB_SHA
+          $branch = "${{ github.ref_name }}"
+          if ($branch -eq "main") { $tag = "latest"; $title = "WaterPhysics (latest build)"; $pre = @() }
+          else { $tag = "test-" + ($branch -replace '[^A-Za-z0-9._-]', '-'); $title = "WaterPhysics test build ($branch)"; $pre = @("--prerelease") }
+          gh release delete $tag --yes --cleanup-tag 2>$null
+          $notes = "Automatic build of $($env:GITHUB_SHA.Substring(0,7)) from $branch. Install WaterPhysics.zip with your mod manager (it contains Data/...), and make sure WaterPhysics.esl is enabled."
+          gh release create $tag WaterPhysics.zip --title $title --notes $notes --target $env:GITHUB_SHA @pre
