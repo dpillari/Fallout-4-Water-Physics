@@ -21,6 +21,7 @@ GitHub builds it for you:
 3. Open the **Actions** tab. The *Build WaterPhysics* workflow runs automatically.
    When it's green, open the run and download **WaterPhysics-mod** at the bottom.
 4. Install that zip with your mod manager. It contains `Data/F4SE/Plugins/...`.
+   Builds of `main` are also published under **Releases → latest** as `WaterPhysics.zip`.
 
 Requires F4SE and Address Library for F4SE Plugins.
 
@@ -35,8 +36,6 @@ few seconds (water looks vanilla until they're ready).
 - **F11** turns the effect on/off for comparison.
 - **Ctrl+F10**: stand exactly at a water line and press it. This sets the water height
   used for your wake, until the engine water-height lookup is wired up (RE-TODO below).
-- `RainTest=1` (on by default) drops random raindrops around you, so ripples are
-  visible even standing still.
 
 Logs: `Data/F4SE/Plugins/WaterPhysics/WaterPhysics.log`. If shaders fail to compile in
 game, the errors are listed there and those variants stay vanilla.
@@ -89,7 +88,7 @@ mapping each one to its hash and hook point.
 | Core sim, displacement, buoyancy maths | Built and tested here (`tests/`) |
 | Shader extraction, disassembly, HLSL generation | Done. Output reviewed by hand against the disassembly; compiled by the workflow with Microsoft's fxc |
 | D3D hooks, logging, rendering | Written, compiled only by the workflow (no Windows compiler in my environment) |
-| Player wake, rain test | Works once built (uses the player position, `RE-VERIFY` below) |
+| Player wake | Works once built (uses the player position, `RE-VERIFY` below) |
 | NPC wakes, real water height, Havok buoyancy | `RE-TODO` stubs in `src/plugin/GameGlue.cpp` |
 
 Engine-specific items in `src/plugin/GameGlue.cpp`:
@@ -102,7 +101,6 @@ Engine-specific items in `src/plugin/GameGlue.cpp`:
 - `NormalStrength`: how visible ripples are in lighting/reflections (default 3).
 - `Damping`: lower values make ripples die faster.
 - `DisplacementScale`: wake strength.
-- `RainDropsPerSecond`, or `RainTest=0` to turn rain off.
 - `HeightScale`: vertex lift amount (and the input to normals).
 
 ## Building locally (optional)

@@ -81,8 +81,6 @@ namespace wp
 		sim.maxHeight = ReadF("Simulation", "MaxHeight", sim.maxHeight);
 		stepsPerSecond = ReadF("Simulation", "StepsPerSecond", stepsPerSecond);
 		waterZ = ReadF("Simulation", "WaterZ", waterZ);
-		rainTest = ReadB("Simulation", "RainTest", rainTest);
-		rainDropsPerSecond = ReadF("Simulation", "RainDropsPerSecond", rainDropsPerSecond);
 		playerRadius = ReadF("Simulation", "PlayerRadius", playerRadius);
 
 		coarseEnabled = ReadB("CoarseWaves", "Enabled", coarseEnabled);

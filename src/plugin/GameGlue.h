@@ -3,7 +3,7 @@
 // This is the only file that depends on reverse-engineered game layouts.
 // Items marked RE-VERIFY use CommonLibF4 names that differ between forks /
 // game versions; items marked RE-TODO need an Address Library ID you look up.
-// Everything else in the plugin works without them (rain test + player wake).
+// Everything else in the plugin works without them (player wake).
 #pragma once
 
 #include "../core/WaterSim.h"

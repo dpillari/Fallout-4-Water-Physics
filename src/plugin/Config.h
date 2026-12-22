@@ -16,8 +16,6 @@ namespace wp
 		SimSettings sim;
 		float       stepsPerSecond{ 60.0f };
 		float       waterZ{ 0.0f };          // flat plane height used until engine water height is hooked
-		bool        rainTest{ true };        // random drops so you can see the effect with no actor input
-		float       rainDropsPerSecond{ 20.0f };
 		float       playerRadius{ 30.0f };
 
 		// [CoarseWaves] wakes and waves that move the geometry

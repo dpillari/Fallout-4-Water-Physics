@@ -468,16 +468,6 @@ namespace wp::render
 				}
 			}
 
-			if (cfg.rainTest && cfg.rainDropsPerSecond > 0.0f) {
-				std::poisson_distribution<int> drops(cfg.rainDropsPerSecond / cfg.stepsPerSecond);
-				const float                    span = g_sim->Settings().gridSize * g_sim->Settings().cellSize;
-				std::uniform_real_distribution<float> u(0.0f, 1.0f);
-				for (int k = drops(g_rng); k > 0; --k) {
-					g_sim->AddImpulse(g_sim->OriginX() + u(g_rng) * span, g_sim->OriginY() + u(g_rng) * span,
-						g_sim->Settings().cellSize * 2.5f, -3.0f);
-				}
-			}
-
 			g_sim->Step();
 			if (g_sim2) g_sim2->Step();
 		}
