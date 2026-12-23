@@ -14,6 +14,8 @@
 #include <cstring>
 #include <fstream>
 #include <atomic>
+#include <unordered_map>
+#include <atomic>
 #include <cmath>
 #include <chrono>
 #include <cstring>
@@ -219,8 +221,66 @@ namespace wp::render
 
 		std::filesystem::path ShaderDir() { return log::BaseDir() / "Shaders"; }
 
+		// ---- Precompiled shaders (Shaders/compiled, built by GitHub with the default ini) ----
+		// manifest.txt lists each source's FNV-1a hash (shader file + WaterInject.hlsli, as
+		// tools/shader_manifest.py computes it). A .cso is used only if that hash still
+		// matches and the slots/topology are the defaults it was built with; otherwise the
+		// shader is compiled here as before (edited shaders, changed ini).
+		std::mutex                                     g_preMutex;
+		std::unordered_map<std::string, std::uint64_t> g_preManifest;
+		bool                                           g_preLoaded = false;
+		std::atomic<int>                               g_preUsed{ 0 };
+
+		std::uint64_t Fnv1a(const std::filesystem::path& a_file, std::uint64_t a_h)
+		{
+			std::ifstream f(a_file, std::ios::binary);
+			if (!f) return 0;
+			char buf[65536];
+			while (f) {
+				f.read(buf, sizeof(buf));
+				const auto n = f.gcount();
+				for (std::streamsize i = 0; i < n; ++i) {
+					a_h ^= static_cast<std::uint8_t>(buf[i]);
+					a_h *= 0x100000001b3ull;
+				}
+			}
+			return a_h;
+		}
+
+		ComPtr<ID3DBlob> LoadPrecompiled(const std::filesystem::path& a_file, const char* a_entry)
+		{
+			const auto& cfg = Config::Get();
+			if (cfg.srvSlot != 64 || cfg.cbSlot != 11 || cfg.tessTopology != "triangle_cw") return nullptr;
+			const auto dir = ShaderDir() / "compiled";
+			{
+				std::lock_guard l(g_preMutex);
+				if (!g_preLoaded) {
+					g_preLoaded = true;
+					std::ifstream m(dir / "manifest.txt");
+					std::string   name, hex;
+					while (m >> name >> hex) g_preManifest[name] = std::strtoull(hex.c_str(), nullptr, 16);
+				}
+			}
+			const auto stem = a_file.stem().string();
+			std::uint64_t want = 0;
+			{
+				std::lock_guard l(g_preMutex);
+				auto it = g_preManifest.find(stem);
+				if (it == g_preManifest.end()) return nullptr;
+				want = it->second;
+			}
+			const std::uint64_t h = Fnv1a(ShaderDir() / "WaterInject.hlsli", Fnv1a(a_file, 0xcbf29ce484222325ull));
+			if (h != want) return nullptr;
+			const auto cso = dir / std::format("{}.{}.cso", stem, a_entry);
+			ComPtr<ID3DBlob> blob;
+			if (!std::filesystem::exists(cso) || FAILED(D3DReadFileToBlob(cso.wstring().c_str(), &blob))) return nullptr;
+			++g_preUsed;
+			return blob;
+		}
+
 		ComPtr<ID3DBlob> Compile(const std::filesystem::path& a_file, const char* a_target, const char* a_entry = "main")
 		{
+			if (auto pre = LoadPrecompiled(a_file, a_entry)) return pre;
 			const auto& cfg = Config::Get();
 			const auto  srv = std::format("t{}", cfg.srvSlot);
 			const auto  srv2 = std::format("t{}", cfg.srvSlot + 1);
@@ -1280,6 +1340,7 @@ namespace wp::render
 		// Compile on a worker thread so the game doesn't freeze; until a shader is ready,
 		// that water variant simply draws vanilla. A newer reload cancels an older one.
 		const unsigned gen = ++g_replGeneration;
+		g_preUsed = 0;
 		{
 			std::lock_guard l(g_replMutex);
 			g_replVS.clear();
@@ -1367,8 +1428,8 @@ namespace wp::render
 				g_tess[h] = std::move(set);
 				++tessOk;
 			}
-			log::info("replacement shaders ready: {} compiled, {} tessellation sets, {} failed (failed ones stay vanilla; see errors above)",
-				ok, tessOk, failed);
+			log::info("replacement shaders ready: {} compiled, {} tessellation sets, {} failed (failed ones stay vanilla; see errors above); {} loaded precompiled",
+				ok, tessOk, failed, g_preUsed.load());
 		}).detach();
 	}
 

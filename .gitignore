@@ -3,3 +3,4 @@ build-tests/
 lib/
 .xmake/
 vsxmake*/
+dist/Data/F4SE/Plugins/WaterPhysics/Shaders/compiled/

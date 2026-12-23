@@ -10,21 +10,26 @@ permissions:
 
 jobs:
   shaders:
-    name: Compile-check water shaders (fxc)
+    name: Compile water shaders (fxc)
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
 
-      - name: Compile every replacement shader with fxc
+      - name: Compile every shader with fxc (shipped precompiled)
         shell: pwsh
         run: |
           $fxc = Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\bin" -Recurse -Filter fxc.exe |
                  Where-Object { $_.FullName -match '\\x64\\' } | Sort-Object FullName -Descending | Select-Object -First 1
           if (-not $fxc) { throw "fxc.exe not found" }
           Write-Host "Using $($fxc.FullName)"
-          $dir = "dist/Data/F4SE/Plugins/WaterPhysics/Shaders/replace"
+          $root = "dist/Data/F4SE/Plugins/WaterPhysics/Shaders"
+          $out = "$root/compiled"
+          New-Item -ItemType Directory -Force $out | Out-Null
+          # Same macros the plugin passes with the default ini (slots t64-t67, s15, b11).
+          $defs = @("/D","WP_SRV_REG=t64","/D","WP_SRV2_REG=t65","/D","WP_SRV3_REG=t66","/D","WP_SRV4_REG=t67","/D","WP_SAMP_REG=s15","/D","WP_CB_REG=b11")
           $failed = 0; $ok = 0
-          foreach ($f in Get-ChildItem $dir -Filter *.hlsl) {
+          $list = @(Get-Item "$root/Underwater.hlsl") + @(Get-ChildItem "$root/replace" -Filter *.hlsl)
+          foreach ($f in $list) {
             if ($f.Name.StartsWith("tess_")) {
               $jobs = @(@("vs_5_0","VSMain"), @("hs_5_0","HSMain"), @("ds_5_0","DSMain"), @("ds_5_0","DSMainGS"), @("gs_5_0","GSMain"))
             } elseif ($f.Name.StartsWith("vs_")) {
@@ -33,20 +38,25 @@ jobs:
               $jobs = @(,@("ps_5_0","main"))
             }
             foreach ($j in $jobs) {
-              $out = & $fxc.FullName /nologo /T $j[0] /E $j[1] /O3 /D WP_SRV_REG=t64 /D WP_SRV2_REG=t65 /D WP_CB_REG=b11 /Fo "$env:RUNNER_TEMP\check.cso" $f.FullName 2>&1
-              if ($LASTEXITCODE -ne 0) { $failed++; Write-Host "::error file=$($f.Name)::[$($j[1])] $out" } else { $ok++ }
+              $cso = "$out/$($f.BaseName).$($j[1]).cso"
+              $msg = & $fxc.FullName /nologo /T $j[0] /E $j[1] /O3 @defs /Fo $cso $f.FullName 2>&1
+              if ($LASTEXITCODE -ne 0) { $failed++; Write-Host "::error file=$($f.Name)::[$($j[1])] $msg" } else { $ok++ }
             }
           }
-          $uw = "dist/Data/F4SE/Plugins/WaterPhysics/Shaders/Underwater.hlsl"
-          $out = & $fxc.FullName /nologo /T ps_5_0 /E main /O3 /D WP_SRV_REG=t64 /D WP_SRV2_REG=t65 /D WP_CB_REG=b11 /Fo "$env:RUNNER_TEMP\check.cso" $uw 2>&1
-          Write-Host "Underwater.hlsl: $out"
-          if ($LASTEXITCODE -ne 0) { $failed++; Write-Host "::error file=Underwater.hlsl::$out" } else { $ok++ }
           Write-Host "$ok compiled, $failed failed"
           if ($failed -gt 0) { exit 1 }
+          python tools/shader_manifest.py $root
+          if ($LASTEXITCODE -ne 0) { throw "manifest failed" }
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: compiled-shaders
+          path: dist/Data/F4SE/Plugins/WaterPhysics/Shaders/compiled
 
   plugin:
     name: Build plugin DLL
     runs-on: windows-latest
+    needs: shaders
     steps:
       - uses: actions/checkout@v4
 
@@ -76,6 +86,11 @@ jobs:
           cmake -S tests -B build-tests
           cmake --build build-tests --config Release
           ./build-tests/Release/core_tests.exe
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: compiled-shaders
+          path: dist/Data/F4SE/Plugins/WaterPhysics/Shaders/compiled
 
       - name: Package mod
         shell: pwsh
