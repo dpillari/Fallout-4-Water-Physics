@@ -41,7 +41,7 @@ namespace wp::render
 			float water[4];   // waterZ, coarseEnabled, 0, 0
 			float tess[4];    // spacing, near, far, maxFactor
 			float grid2[4];   // coarse layer: originX, originY, cellSize, gridSize
-			float tess2[4];   // gsSubdiv, fineGeometryScale, refractionStrength, 0
+			float tess2[4];   // gsSubdiv, fineGeometryScale, refractionStrength, fine ripples
 			float swell[4];   // height, shortest wavelength, longest wavelength, wind angle (rad)
 			float swell2[4];  // speed, crest sharpness, direction spread (rad), 0
 			float look[4];    // glitter strength, glitter sharpness, subsurface strength, 0
@@ -330,6 +330,7 @@ namespace wp::render
 			d.tess2[0] = static_cast<float>(cfg.gsSubdiv);
 			d.tess2[1] = cfg.fineGeometryScale;
 			d.tess2[2] = cfg.refractionStrength;
+			d.tess2[3] = std::max(cfg.fineRipples, 0.0f);
 			constexpr float kDeg = 0.01745329f;
 			// Waves: per kind of water + weather wind when auto-detection is on, else [Swell].
 			watertype::Look wl;

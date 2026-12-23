@@ -167,6 +167,7 @@ namespace wp
 		foamLifetime = ReadF("Look", "FoamLifetime", foamLifetime);
 		foamTurbulence = ReadF("Look", "FoamTurbulence", foamTurbulence);
 		foamImpacts = ReadF("Look", "FoamImpacts", foamImpacts);
+		fineRipples = ReadF("Look", "FineRipples", fineRipples);
 		shoreFoam = ReadF("Look", "ShoreFoam", shoreFoam);
 		shoreFoamWidth = ReadF("Look", "ShoreFoamWidth", shoreFoamWidth);
 		waveGroups = ReadF("WaterTypes", "WaveGroups", waveGroups);

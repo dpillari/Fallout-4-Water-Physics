@@ -30,7 +30,7 @@ cbuffer WaterPhysicsCB : register(WP_CB_REG)
 	float4 wpWater;   // waterZ, coarseEnabled, -, -
 	float4 wpTess;    // spacing (units per segment), near, far, maxFactor
 	float4 wpGrid2;   // coarse: originX, originY, cellSize, gridSize
-	float4 wpTess2;   // geometry-shader subdivision (1..4), fine-layer geometry scale, refraction strength, -
+	float4 wpTess2;   // geometry-shader subdivision (1..4), fine-layer geometry scale, refraction strength, fine ripples
 	float4 wpSwell;   // ambient swell: height (units), shortest wavelength, longest wavelength, wind angle (rad)
 	float4 wpSwell2;  // speed multiplier, crest sharpness, direction spread (rad), -
 	float4 wpLook;    // glitter strength, glitter sharpness, subsurface strength, -
@@ -302,6 +302,32 @@ float3 WP_Normal(float2 worldXY)
 	return normalize(float3(-s, 1.0));
 }
 
+// Fine ripples: six small wind waves (8-55 cm) with real deep-water speeds, spread around
+// the wind direction, in gusty patches. Each one fades out once it gets smaller than a few
+// pixels, so they only show close to the camera and never shimmer. Returns a slope.
+float2 WP_FineRipples(float2 p)
+{
+	if (wpTess2.w <= 0.0 || wpParams.w <= 0.0) return 0;
+	const float  t     = wpParams.z;
+	const float  foot  = max(length(fwidth(p)), 1e-3);                 // world units per pixel
+	const float  wind  = wpSwell.w;
+	const float  gust  = 0.45 + 0.75 * smoothstep(0.25, 0.8, WP_GNoise(p / 350.0 + float2(t * 0.04, -t * 0.03)));
+	const float  rough = clamp(0.5 + wpSwell.x / 40.0, 0.5, 1.5);
+	const float  L[6]  = { 8.0, 11.0, 15.0, 21.0, 29.0, 40.0 };
+	const float  A[6]  = { -0.9, 0.5, -0.3, 1.1, 0.15, -0.6 };
+	float2 s = 0;
+	[unroll] for (int i = 0; i < 6; ++i) {
+		const float  k   = 6.2831853 / L[i];
+		const float  w   = sqrt(686.0 * k);                               // deep water: w^2 = g k (g ~ 686 units/s^2)
+		const float  per = 6.2831853 / w;
+		const float2 d   = float2(cos(wind + A[i]), sin(wind + A[i]));
+		const float  ph  = k * dot(p, d) - w * fmod(t, per * 64.0);
+		const float  lod = saturate(L[i] / (foot * 6.0) - 0.5);           // gone below ~6 px per wave
+		s += d * (0.05 * cos(ph) * lod);
+	}
+	return s * wpTess2.w * gust * rough;
+}
+
 // Blend the sim normal into an existing (world-space, z-up) water normal.
 float3 WP_PerturbNormal(float3 n, float2 worldXY)
 {
@@ -312,6 +338,7 @@ float3 WP_PerturbNormal(float3 n, float2 worldXY)
 	// it in proportion; the lost detail becomes roughness for the sun highlight (WP_Alpha).
 	const float v = length(fwidth(r.xy));
 	r.xy *= 1.0 / (1.0 + 3.0 * v);
+	r.xy += WP_FineRipples(worldXY);
 	return normalize(r);
 }
 

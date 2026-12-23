@@ -73,9 +73,9 @@ namespace wp
 
 		// [Tessellation]
 		bool        tessEnabled{ true };
-		float       tessSpacing{ 32.0f };    // target units per segment near the camera
-		float       tessNear{ 2000.0f };     // full detail within this distance
-		float       tessFar{ 8000.0f };      // no subdivision beyond this distance
+		float       tessSpacing{ 24.0f };    // target units per segment near the camera
+		float       tessNear{ 2500.0f };     // full detail within this distance
+		float       tessFar{ 9000.0f };      // no subdivision beyond this distance
 		float       tessMaxFactor{ 64.0f };
 		std::string tessTopology{ "triangle_cw" };  // flip to triangle_ccw if tessellated water vanishes
 		int         gsSubdiv{ 4 };           // geometry-shader split of each tessellated triangle (1 = off, max 4)
@@ -119,6 +119,7 @@ namespace wp
 		float foamLifetime{ 3.0f };         // seconds for lingering foam to halve
 		float foamTurbulence{ 1.0f };       // foam from churning water (wakes, craters, landings)
 		float foamImpacts{ 1.0f };          // foam dropped by explosions and bodies landing
+		float fineRipples{ 1.0f };          // small fast ripples close to the camera (0 = off)
 		float shoreFoam{ 1.0f };            // strip of foam where water meets shores, rocks, legs (0 = off)
 		float shoreFoamWidth{ 10.0f };      // water depth the shore strip reaches (units)
 		float waveGroups{ 0.6f };           // swell comes in sets: some areas calmer, some bigger (0 = uniform)
