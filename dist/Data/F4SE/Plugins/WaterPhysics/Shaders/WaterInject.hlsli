@@ -41,6 +41,11 @@ cbuffer WaterPhysicsCB : register(WP_CB_REG)
 	float4 wpCam;       // camera world position (from the game), valid; w>0: depth darkness (units)
 	float4 wpExtra;     // x: underwater camera source (0 matrix, 1 game camera node, 2 PosAdjust)
 	float4 wpLook2;     // physical sun + Fresnel: x on (0..1 blend with vanilla), y reflection strength, z sun highlight strength, w surface roughness
+	float4 wpSwellB;    // incoming swell pattern (cross-fade): height, shortest, longest, angle
+	float4 wpSwellB2;   // incoming: -, crest sharpness, direction spread, -
+	float4 wpSwellPhA[2]; // per-wave phase (radians) of the current pattern, from the plugin (8 waves)
+	float4 wpSwellPhB[2]; // per-wave phase of the incoming pattern
+	float4 wpSwellMix;    // x: cross-fade 0 (current) .. 1 (incoming), yz: anchor world XY the phases are relative to
 };
 
 // Per-pixel values handed from the normal hook to the end-of-shader effects.
@@ -67,22 +72,25 @@ float3 WP_DepthColor(float3 color, float surfaceDist)
 
 // ---- Ambient swell: 8 directional waves, deep-water dispersion, sharpened crests.
 // Returns height (units) and writes the slope (dh/dx, dh/dy).
-float WP_Swell(float2 p, out float2 slope)
+// One swell pattern: 8 travelling waves with sharp crests. The phase of each wave (its
+// position in time and against the anchor) comes from the plugin, worked out in double
+// precision, so changing speed or settings never makes the pattern race, and large world
+// coordinates don't cost precision.
+float WP_SwellSet(float2 p, float4 sw, float4 sw2, float4 ph0, float4 ph1, out float2 slope)
 {
 	slope = 0;
-	if (wpSwell.x <= 0.0 || wpParams.w <= 0.0) return 0.0;
-	const float t     = wpParams.z * wpSwell2.x;
-	const float sharp = max(wpSwell2.y, 1.0);
+	const float sharp = max(sw2.y, 1.0);
+	const float off[8] = { ph0.x, ph0.y, ph0.z, ph0.w, ph1.x, ph1.y, ph1.z, ph1.w };
+	const float2 q = p - wpSwellMix.yz;
 	float h = 0, norm = 0;
 	[unroll] for (int i = 0; i < 8; ++i) {
 		const float f    = i / 7.0;
-		const float L    = lerp(wpSwell.z, wpSwell.y, f);              // longest -> shortest
-		const float ang  = wpSwell.w + wpSwell2.z * (frac(i * 0.618034) * 2.0 - 1.0);
+		const float L    = lerp(sw.z, sw.y, f);                         // longest -> shortest
+		const float ang  = sw.w + sw2.z * (frac(i * 0.618034) * 2.0 - 1.0);
 		const float2 d   = float2(cos(ang), sin(ang));
 		const float k    = 6.2831853 / max(L, 1.0);
-		const float w    = sqrt(9.81 * k / 0.0142857);                 // deep water, game units
-		const float amp  = pow(L / max(wpSwell.z, 1.0), 0.7);
-		const float ph   = k * dot(d, p) - w * t + i * 1.7;
+		const float amp  = pow(L / max(sw.z, 1.0), 0.7);
+		const float ph   = k * dot(d, q) + off[i];
 		const float s01  = 0.5 + 0.5 * sin(ph);                         // 0..1
 		const float sh   = pow(s01, sharp);                             // sharp crests, wide troughs
 		const float dsh  = sharp * pow(max(s01, 1e-4), sharp - 1.0) * 0.5 * cos(ph) * k;
@@ -90,9 +98,26 @@ float WP_Swell(float2 p, out float2 slope)
 		slope += amp * 2.0 * dsh * d;
 		norm  += amp;
 	}
-	const float s = wpSwell.x / max(norm, 1e-4);
+	const float s = sw.x / max(norm, 1e-4);
 	slope *= s;
 	return h * s;
+}
+
+// The swell: the current pattern, cross-faded into the incoming one while the waves change
+// (new water type, wind turning). Nothing slides; the new waves fade in where they are.
+float WP_Swell(float2 p, out float2 slope)
+{
+	slope = 0;
+	if (wpSwell.x <= 0.0 || wpParams.w <= 0.0) return 0.0;
+	float2 sA;
+	const float hA = WP_SwellSet(p, wpSwell, wpSwell2, wpSwellPhA[0], wpSwellPhA[1], sA);
+	const float b  = saturate(wpSwellMix.x);
+	if (b <= 0.001) { slope = sA; return hA; }
+	float2 sB;
+	const float hB = WP_SwellSet(p, wpSwellB, wpSwellB2, wpSwellPhB[0], wpSwellPhB[1], sB);
+	const float g  = rsqrt(max((1.0 - b) * (1.0 - b) + b * b, 0.25));  // keep the height while two patterns mix
+	slope = lerp(sA, sB, b) * g;
+	return lerp(hA, hB, b) * g;
 }
 
 

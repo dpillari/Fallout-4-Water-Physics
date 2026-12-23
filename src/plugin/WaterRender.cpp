@@ -57,7 +57,89 @@ namespace wp::render
 			float cam[4];          // camera world position, depth darkness (0 = camera unknown)
 			float extra[4];        // x: underwater camera source (0 auto/matrix, 1 game camera node, 2 PosAdjust only)
 			float look2[4];        // physical sun + Fresnel: on (0..1), reflection strength, sun highlight strength, surface roughness
+			float swellB[4];       // incoming swell pattern: height, shortest, longest, angle
+			float swellB2[4];      // incoming: -, sharpness, spread, -
+			float swellPhA[8];     // per-wave phases of the current pattern (radians)
+			float swellPhB[8];     // per-wave phases of the incoming pattern
+			float swellMix[4];     // cross-fade 0..1, anchor x, anchor y, -
 		};
+
+		// ---- Swell patterns -------------------------------------------------------------
+		// The shader sums 8 travelling waves. Their phases are kept here in double precision
+		// (relative to an anchor near the player) so a change of speed never makes the
+		// pattern race, and a change of wavelength/direction cross-fades to a new pattern
+		// instead of sliding the old one across the water.
+		struct SwellShape
+		{
+			float shortest{ 150 }, longest{ 1400 }, angle{ 0 }, speed{ 1 }, sharp{ 2.5f }, spread{ 1 };
+		};
+		struct SwellSet
+		{
+			SwellShape shape;
+			double     clock{ 0 };  // wave time: advances by dt x speed
+		};
+		SwellSet g_swA, g_swB;
+		float    g_swMix{ 0 };
+		bool     g_swFading{ false }, g_swHave{ false };
+		double   g_swLastTime{ -1 };
+
+		bool ShapeDiffers(const SwellShape& a_a, const SwellShape& a_b)
+		{
+			auto rel = [](float x, float y) { return std::fabs(x - y) > 0.03f * std::max(std::fabs(x), std::fabs(y)) + 1e-3f; };
+			float da = std::fmod(std::fabs(a_a.angle - a_b.angle), 6.2831853f);
+			da = std::min(da, 6.2831853f - da);
+			return da > 0.12f || rel(a_a.shortest, a_b.shortest) || rel(a_a.longest, a_b.longest) ||
+			       std::fabs(a_a.sharp - a_b.sharp) > 0.05f || std::fabs(a_a.spread - a_b.spread) > 0.05f;
+		}
+
+		// Same wave set as WP_SwellSet in WaterInject.hlsli.
+		void SwellPhases(const SwellSet& a_s, double a_ax, double a_ay, float* a_out)
+		{
+			constexpr double kTwoPi = 6.283185307179586;
+			for (int i = 0; i < 8; ++i) {
+				const double f = i / 7.0;
+				const double L = std::max(1.0, static_cast<double>(a_s.shape.longest) + (a_s.shape.shortest - a_s.shape.longest) * f);
+				const double fr = i * 0.618034 - std::floor(i * 0.618034);
+				const double ang = a_s.shape.angle + a_s.shape.spread * (fr * 2.0 - 1.0);
+				const double k = kTwoPi / L;
+				const double w = std::sqrt(9.81 * k / 0.0142857);  // deep water, game units
+				double ph = k * (std::cos(ang) * a_ax + std::sin(ang) * a_ay) - w * a_s.clock + i * 1.7;
+				ph = std::fmod(ph, kTwoPi);
+				if (ph < 0) ph += kTwoPi;
+				a_out[i] = static_cast<float>(ph);
+			}
+		}
+
+		void SwellUpdate(const SwellShape& a_target, float a_speed, double a_now)
+		{
+			const double dt = g_swLastTime < 0 ? 0.0 : std::clamp(a_now - g_swLastTime, 0.0, 0.25);
+			g_swLastTime = a_now;
+			if (!g_swHave) {
+				g_swA = { a_target, 0.0 };
+				g_swHave = true;
+			}
+			// Speed changes are safe (the clock just ticks faster), so they apply at once.
+			g_swA.clock += dt * std::max(g_swA.shape.speed, 0.0f);
+			g_swB.clock += dt * std::max(g_swB.shape.speed, 0.0f);
+			g_swA.shape.speed = a_speed;
+			if (g_swFading) {
+				g_swB.shape.speed = a_speed;
+				g_swMix = std::min(1.0f, g_swMix + static_cast<float>(dt) / 4.0f);  // ~4 s cross-fade
+				if (g_swMix >= 1.0f) {
+					g_swA = g_swB;
+					g_swMix = 0.0f;
+					g_swFading = false;
+				} else if (g_swMix < 0.15f && ShapeDiffers(g_swB.shape, a_target)) {
+					g_swB.shape = a_target;  // barely visible yet: retarget instead of queueing
+					g_swB.shape.speed = a_speed;
+				}
+			} else if (ShapeDiffers(g_swA.shape, a_target)) {
+				g_swB = { a_target, 0.0 };
+				g_swB.shape.speed = a_speed;
+				g_swMix = 0.0f;
+				g_swFading = true;
+			}
+		}
 
 		struct Blast { float x, y, start, height; };
 
@@ -185,13 +267,37 @@ namespace wp::render
 				wl.roughness = cfg.surfaceRoughness;
 				wl.angle = cfg.windAngle * kDeg;
 			}
-			d.swell[0] = wl.height;
-			d.swell[1] = wl.shortest;
-			d.swell[2] = std::max(wl.longest, wl.shortest);
-			d.swell[3] = wl.angle;
-			d.swell2[0] = wl.speed;
-			d.swell2[1] = wl.sharpness;
-			d.swell2[2] = cfg.swellSpread * kDeg;
+			{
+				SwellShape target;
+				target.shortest = wl.shortest;
+				target.longest = std::max(wl.longest, wl.shortest);
+				target.angle = wl.angle;
+				target.sharp = wl.sharpness;
+				target.spread = cfg.swellSpread * kDeg;
+				SwellUpdate(target, wl.speed, g_time);
+				// Anchor near the player (whole 4096-unit steps); phases are relative to it.
+				Vec3   pp{};
+				double ax = 0, ay = 0;
+				if (game::GetPlayerPosition(pp)) {
+					ax = std::floor(pp.x / 4096.0) * 4096.0;
+					ay = std::floor(pp.y / 4096.0) * 4096.0;
+				}
+				auto put = [&](const SwellSet& a_s, float* a_sw, float* a_sw2, float* a_ph) {
+					a_sw[0] = wl.height;
+					a_sw[1] = a_s.shape.shortest;
+					a_sw[2] = a_s.shape.longest;
+					a_sw[3] = a_s.shape.angle;
+					a_sw2[0] = a_s.shape.speed;
+					a_sw2[1] = a_s.shape.sharp;
+					a_sw2[2] = a_s.shape.spread;
+					SwellPhases(a_s, ax, ay, a_ph);
+				};
+				put(g_swA, d.swell, d.swell2, d.swellPhA);
+				put(g_swFading ? g_swB : g_swA, d.swellB, d.swellB2, d.swellPhB);
+				d.swellMix[0] = g_swFading ? g_swMix : 0.0f;
+				d.swellMix[1] = static_cast<float>(ax);
+				d.swellMix[2] = static_cast<float>(ay);
+			}
 			d.look[0] = cfg.glitterStrength;
 			d.look[1] = cfg.glitterSharpness;
 			d.look[2] = cfg.subsurfaceStrength;

@@ -8,6 +8,7 @@
 
 #include "Config.h"
 #include "Log.h"
+#include "WaterRender.h"
 
 #include <Windows.h>
 
@@ -26,6 +27,7 @@ namespace wp::watertype
 		{
 			WaterClass  cls{ WaterClass::Lake };
 			std::string label;  // "Fallout4.esm 0C8633 'name'"
+			bool        overridden{ false };
 		};
 
 		std::mutex  g_mutex;
@@ -76,6 +78,7 @@ namespace wp::watertype
 			for (const auto& ov : cfg.waterTypeOverrides) {
 				if (ov.local == local && _stricmp(ov.file.c_str(), file.c_str()) == 0) {
 					out.cls = ov.cls;
+					out.overridden = true;
 					log::info("water type {} -> {} (INI override)", out.label, ClassName(out.cls));
 					return out;
 				}
@@ -101,10 +104,9 @@ namespace wp::watertype
 				sea = worldWater && seaLevel;
 			}
 
+			(void)sea;  // the sea is decided every frame from the actual water height (Update)
 			if (a_cell && a_cell->IsInterior()) {
 				out.cls = WaterClass::Calm, why = "indoors";
-			} else if (sea) {
-				out.cls = WaterClass::Ocean, why = "worldspace sea at sea level";
 			} else if (vis > 0.0f && vis < 600.0f && energy < 1.2f) {
 				out.cls = WaterClass::Swamp, why = "murky and still";
 			} else if (scroll > 0.06f) {
@@ -116,7 +118,7 @@ namespace wp::watertype
 			} else {
 				out.cls = WaterClass::Lake, why = "open water";
 			}
-			log::info("water type {} -> {} ({}; wave energy {:.2f}, surface speed {:.3f}, visibility {:.0f}, max depth {:.0f}, "
+			log::info("water type {} -> {} when not at sea level ({}; wave energy {:.2f}, surface speed {:.3f}, visibility {:.0f}, max depth {:.0f}, "
 					  "worldspace water {}, water height {:.0f} / sea level {:.0f}). "
 					  "Wrong? Add  {}:{:06X}=Pond  (or Calm/Swamp/River/Lake/Ocean) to [WaterTypes] Overrides=",
 				out.label, ClassName(out.cls), why, energy, scroll, vis, d.maxDepth, worldWater ? "yes" : "no", cellHeight, seaHeight, file, local);
@@ -132,7 +134,31 @@ namespace wp::watertype
 			return a_cell->GetWaterType();
 		}
 
-		bool ReadWater(RE::TESWaterForm** a_w, RE::TESObjectCELL** a_cell, float* a_wind, float* a_windDir)
+		// Is this water the worldspace's own water (the sea), and is the water near the player
+		// at the worldspace's sea level? Decided every frame: the same water type is also used
+		// for inland water and the game hands it back on dry land.
+		bool AtSea(RE::PlayerCharacter* a_player, RE::TESWaterForm* a_w, RE::TESObjectCELL* a_cell)
+		{
+			if (!a_cell || !a_cell->IsExterior() || !a_cell->worldSpace) return false;
+			auto* ws = a_cell->worldSpace;
+			if (ws->GetWaterType() != a_w) return false;
+			const float sea = ws->defaultWaterHeight;
+			if (!std::isfinite(sea) || std::fabs(sea) > 1.0e6f) return false;
+			float h = -1.0e30f;
+			if (a_player->loadedData && a_player->loadedData->currentWaterType) h = a_player->loadedData->relevantWaterHeight;
+			if (!(std::fabs(h) < 1.0e6f)) {
+				const auto& p = a_player->data.location;
+				float wz = 0.0f;
+				if (render::WaterHeightNear(Vec3{ p.x, p.y, p.z }, wz)) h = wz;
+			}
+			if (!(std::fabs(h) < 1.0e6f)) {
+				const float ch = a_cell->waterHeight;
+				if (std::fabs(ch) < 1.0e6f) h = ch;
+			}
+			return std::fabs(h) < 1.0e6f && std::fabs(h - sea) < 64.0f;
+		}
+
+		bool ReadWater(RE::TESWaterForm** a_w, RE::TESObjectCELL** a_cell, float* a_wind, float* a_windDir, bool* a_sea)
 		{
 			__try {
 				auto* player = RE::PlayerCharacter::GetSingleton();
@@ -140,6 +166,7 @@ namespace wp::watertype
 				RE::TESObjectCELL* cell = nullptr;
 				*a_w = WaterAtPlayer(player, cell);
 				*a_cell = cell;
+				*a_sea = *a_w && AtSea(player, *a_w, cell);
 				auto* sky = RE::Sky::GetSingleton();
 				*a_wind = sky && std::isfinite(sky->windSpeed) ? std::clamp(sky->windSpeed, 0.0f, 1.0f) : 0.3f;
 				// The game keeps the wind direction as a fraction of a full turn (0..1).
@@ -152,15 +179,6 @@ namespace wp::watertype
 
 		float Approach(float a_cur, float a_target, float a_k) { return a_cur + (a_target - a_cur) * a_k; }
 
-		// Turn toward a target angle the short way round (radians).
-		float ApproachAngle(float a_cur, float a_target, float a_k)
-		{
-			constexpr float kTwoPi = 6.2831853f;
-			float d = std::fmod(a_target - a_cur, kTwoPi);
-			if (d > 3.1415927f) d -= kTwoPi;
-			if (d < -3.1415927f) d += kTwoPi;
-			return a_cur + d * a_k;
-		}
 
 		float g_windDir{ -1.0f };
 	}
@@ -175,7 +193,8 @@ namespace wp::watertype
 		RE::TESObjectCELL* cell = nullptr;
 		float              wind = 0.3f;
 		float              windDir = -1.0f;
-		if (ReadWater(&w, &cell, &wind, &windDir)) {
+		bool               atSea = false;
+		if (ReadWater(&w, &cell, &wind, &windDir, &atSea)) {
 			g_windDir = windDir;
 			s_wind = wind;
 			const auto id = w->GetFormID();
@@ -185,10 +204,10 @@ namespace wp::watertype
 			auto it = g_cache.find(key);
 			if (it == g_cache.end()) it = g_cache.emplace(key, Classify(w, cell)).first;
 			g_lastForm = id;
-			g_lastClass = it->second.cls;
+			g_lastClass = (atSea && !it->second.overridden) ? WaterClass::Ocean : it->second.cls;
 			g_lastInterior = interior;
 			std::lock_guard l(g_mutex);
-			g_status = std::format("water: {} ({}), wind {:.2f} toward {:.0f} deg", ClassName(g_lastClass), it->second.label, wind,
+			g_status = std::format("water: {}{} ({}), wind {:.2f} toward {:.0f} deg", ClassName(g_lastClass), atSea ? " (at sea level)" : "", it->second.label, wind,
 				windDir >= 0.0f ? std::fmod(windDir * 360.0f + cfg.windDirectionOffset + 720.0f, 360.0f) : -1.0f);
 		}
 
@@ -216,13 +235,14 @@ namespace wp::watertype
 		// Smooth: about 3 seconds to settle when you move from a pond to the sea.
 		const float k = 1.0f - std::exp(-std::max(a_dt, 0.0f) / 3.0f);
 		g_current.height = Approach(g_current.height, target.height, k);
-		g_current.shortest = Approach(g_current.shortest, target.shortest, k);
-		g_current.longest = Approach(g_current.longest, target.longest, k);
-		g_current.speed = Approach(g_current.speed, target.speed, k);
-		g_current.sharpness = Approach(g_current.sharpness, target.sharpness, k);
 		g_current.roughness = Approach(g_current.roughness, target.roughness, k);
-		// Wind shifts turn the waves more slowly (~8 s) so they don't swing around.
-		g_current.angle = ApproachAngle(g_current.angle, target.angle, 1.0f - std::exp(-std::max(a_dt, 0.0f) / 8.0f));
+		// Wave shape is not blended here: blending wavelength, direction or speed makes the
+		// pattern race across the water. WaterRender cross-fades to a new pattern instead.
+		g_current.shortest = target.shortest;
+		g_current.longest = target.longest;
+		g_current.speed = target.speed;
+		g_current.sharpness = target.sharpness;
+		g_current.angle = target.angle;
 	}
 
 	bool GetLook(Look& a_out)
