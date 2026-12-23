@@ -207,6 +207,8 @@ namespace wp
 		underwaterGodRays = ReadF("Underwater", "GodRays", underwaterGodRays);
 		underwaterDistortion = ReadF("Underwater", "Distortion", underwaterDistortion);
 		underwaterBubbles = ReadB("Underwater", "Bubbles", underwaterBubbles);
+		cameraBubbles = ReadF("Underwater", "CameraBubbles", cameraBubbles);
+		entryWaves = ReadF("Splashes", "EntryWaves", entryWaves);
 		headHeight = ReadF("Underwater", "HeadHeight", headHeight);
 		underwaterDebug = ReadI("Underwater", "Debug", underwaterDebug);
 		underwaterCameraSource = ReadI("Underwater", "CameraSource", underwaterCameraSource);

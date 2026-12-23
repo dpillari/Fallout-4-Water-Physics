@@ -74,6 +74,37 @@ float Beam(float2 q, float t)
 	return smoothstep(0.88, 0.97, 0.5 + 0.5 * a * b) + 0.5 * smoothstep(0.9, 0.98, 0.5 + 0.5 * c * a);
 }
 
+// ---- bubbles on the camera: little air bubbles streaming up the lens --------------------
+// Three layers (large and close, small and far), each a grid of cells where some cells hold a
+// rising, wobbling bubble: clear middle that magnifies slightly, bright rim, a highlight.
+float3 WP_CameraBubbles(float3 col, float2 uv, float t)
+{
+	const float k = wpExtra.y;
+	if (k <= 0.0) return col;
+	float3 o = col;
+	[unroll] for (int L = 0; L < 3; ++L) {
+		const float cols = 7.0 + L * 6.0;
+		const float rows = cols * 0.5625;                      // square cells on a 16:9 screen
+		const float spd  = (0.10 + 0.06 * L) * rows;           // screen heights per second -> cells
+		float2 g = float2(uv.x * cols, uv.y * rows + t * spd);
+		const float2 cell = floor(g);
+		const float2 rnd  = WP_Hash2(cell + float2(17.0 * L, 3.0 * L));
+		if (rnd.x > 0.22) continue;                            // most cells are empty
+		float2 f = frac(g);
+		f.x += 0.12 * sin(t * (2.0 + 2.0 * rnd.y) + rnd.x * 40.0);  // wobble as it rises
+		const float2 c  = 0.5 + 0.3 * (WP_Hash2(cell + 9.1) - 0.5);
+		const float  r  = (0.10 + 0.14 * rnd.y) * (1.0 - 0.15 * L);
+		const float  d  = length(f - c);
+		const float  a  = 1.0 - smoothstep(r * 0.85, r, d);    // inside the bubble
+		if (a <= 0.0) continue;
+		const float  rim  = smoothstep(r * 0.55, r, d) * a;
+		const float  spot = 1.0 - smoothstep(0.0, r * 0.35, length(f - c + float2(0.35, 0.35) * r));
+		const float  fade = (1.0 - 0.3 * L) * k;
+		o = lerp(o, o * 1.12 + rim * 0.35 * (o + 0.05) + spot * 0.5, a * 0.55 * fade);
+	}
+	return o;
+}
+
 float4 main(float4 pos : SV_Position, float2 uv : TEXCOORD0) : SV_Target
 {
 	if (wpUnder.y <= 0.0 || wpParams.w <= 0.0) return Vanilla(uv);
@@ -189,7 +220,7 @@ float4 main(float4 pos : SV_Position, float2 uv : TEXCOORD0) : SV_Target
 		o = o * Tm + far * (1.0 - Tm);
 		if (debugView == 8) return float4(1.0 - Tm.g, frac(k), 0.0, 1.0);  // R = fog amount, G = distance bands
 
-		return float4(o, 1.0);
+		return float4(WP_CameraBubbles(o, uv, t), 1.0);
 	}
 
 	// Where the view ray leaves the water through the surface (looking up), if before the scene.
@@ -337,5 +368,6 @@ float4 main(float4 pos : SV_Position, float2 uv : TEXCOORD0) : SV_Target
 	if (debugView == 2) return float4(frac(below / 200.0), saturate(dist / 4000.0), surface ? 1.0 : 0.0, 1.0);
 	if (debugView == 3) return float4(saturate((waterZ - camZRaw) / 500.0), saturate((waterZ - cb12[35].z) / 500.0), saturate(length(eyeRel) / 200.0), 1.0);
 	if (debugView == 4) return float4(frac(dist / 500.0), dRaw <= 0.01 ? 1.0 : 0.0, saturate(kLin / 4.0), 1.0);  // distance bands, depth-range split, scale
+	col.rgb = WP_CameraBubbles(col.rgb, uv, t);
 	return col;
 }

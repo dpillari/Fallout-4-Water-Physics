@@ -125,6 +125,40 @@ namespace wp::game
 
 		std::chrono::steady_clock::time_point g_lastUpdate{};
 
+		// ---- Ring waves when a body lands in the water (like the explosion rings) ----
+		// Strength from how fast it was falling and how big it is.
+		struct EntryTrack
+		{
+			float bottom{ 0 };
+			int   seen{ 0 };
+			bool  valid{ false };
+		};
+		EntryTrack                                    g_playerEntry;
+		std::unordered_map<std::uint32_t, EntryTrack> g_entryTracks;
+		int                                           g_entryFrame{ 0 };
+		int                                           g_entryLogged{ 0 };
+
+		void EntryWave(EntryTrack& a_t, float a_x, float a_y, float a_bottom, float a_r, bool a_haveWater, float a_waterZ, float a_dt)
+		{
+			const auto& cfg = Config::Get();
+			if (a_t.valid && a_haveWater && a_dt > 0.0f && cfg.splashesEnabled && cfg.entryWaves > 0.0f) {
+				const float vz = (a_bottom - a_t.bottom) / a_dt;  // units/s, negative = falling
+				if (std::fabs(vz) < 5000.0f && a_t.bottom > a_waterZ + 5.0f && a_bottom <= a_waterZ + 10.0f && vz < -250.0f) {
+					const float sp   = std::clamp(-vz / 700.0f, 0.35f, 2.2f);   // ~1 for a jump from a few metres
+					const float sz   = std::clamp(a_r / 30.0f, 0.5f, 3.5f);     // 1 = a person
+					const float ring = std::clamp(14.0f * sp * sz, 4.0f, 110.0f) * cfg.entryWaves;
+					const float crR  = std::clamp(a_r * 1.6f, 40.0f, 300.0f);
+					const float crD  = std::clamp(ring * 0.5f, 3.0f, 60.0f);
+					PushImpulse({ a_x, a_y, std::min(a_r, 60.0f), -4.0f * sp * std::sqrt(sz) * cfg.entryWaves, crR, crD, ring });
+					if (g_entryLogged++ < 10)
+						log::info("entry waves: body radius {:.0f} falling {:.0f} units/s -> ring waves {:.0f}", a_r, -vz, ring);
+				}
+			}
+			a_t.bottom = a_bottom;
+			a_t.seen = g_entryFrame;
+			a_t.valid = true;
+		}
+
 		void MainThreadUpdate()
 		{
 			g_taskPending = false;
@@ -134,6 +168,7 @@ namespace wp::game
 				if (g_lastUpdate.time_since_epoch().count() != 0)
 					dt = std::clamp(std::chrono::duration<float>(now - g_lastUpdate).count(), 0.0f, 0.25f);
 				g_lastUpdate = now;
+				++g_entryFrame;
 			}
 			watertype::Update(dt);
 			{
@@ -154,6 +189,13 @@ namespace wp::game
 			}
 			ProcessExplosions();
 			const auto& cfg = Config::Get();
+			if (auto* pl = RE::PlayerCharacter::GetSingleton()) {
+				const auto& loc = pl->data.location;
+				float wz = g_playerWaterZ.load();
+				bool  have = wz > -1.0e8f;
+				if (!have) have = render::WaterHeightNear(Vec3{ loc.x, loc.y, loc.z }, wz);
+				EntryWave(g_playerEntry, loc.x, loc.y, loc.z, cfg.playerRadius, have, wz, dt);
+			}
 			if (!cfg.actorsEnabled) {
 				g_lastActorPos.clear();
 				g_actorsInWater = 0;
@@ -183,8 +225,10 @@ namespace wp::game
 					const float r = std::clamp(0.5f * std::max(bmax.x - bmin.x, bmax.y - bmin.y), cfg.actorMinRadius, cfg.actorMaxRadius);
 					const Vec3  c{ loc.x, loc.y, loc.z + r * 0.5f };
 
-					float waterZ = 0.0f;
-					if (!render::WaterHeightNear(Vec3{ loc.x, loc.y, loc.z }, waterZ) || c.z - r > waterZ) {
+					float      waterZ = 0.0f;
+					const bool haveWater = render::WaterHeightNear(Vec3{ loc.x, loc.y, loc.z }, waterZ);
+					EntryWave(g_entryTracks[id], loc.x, loc.y, loc.z, r, haveWater, waterZ, dt);
+					if (!haveWater || c.z - r > waterZ) {
 						g_lastActorPos.erase(id);  // not in water
 						continue;
 					}
@@ -199,6 +243,7 @@ namespace wp::game
 			visit(lists->middleHighActorHandles);
 
 			std::erase_if(g_lastActorPos, [&](const auto& kv) { return !seen.contains(kv.first); });
+			std::erase_if(g_entryTracks, [&](const auto& kv) { return g_entryFrame - kv.second.seen > 2; });
 			g_actorsInWater = inWater;
 		}
 	}

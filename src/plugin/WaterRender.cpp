@@ -347,6 +347,7 @@ namespace wp::render
 			}
 			d.sunC[3] = static_cast<float>(cfg.underwaterDebug);
 			d.extra[0] = static_cast<float>(cfg.underwaterCameraSource);
+			d.extra[1] = std::max(cfg.cameraBubbles, 0.0f);
 			if (Vec3 c; game::GetCameraPosition(c)) {
 				d.cam[0] = c.x;
 				d.cam[1] = c.y;

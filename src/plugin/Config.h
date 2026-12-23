@@ -146,6 +146,8 @@ namespace wp
 		float                   underwaterGodRays{ 1.0f };
 		float                   underwaterDistortion{ 1.0f };
 		bool                    underwaterBubbles{ false };
+		float                   cameraBubbles{ 1.0f };   // bubbles streaming up the lens under water (0 = off)
+		float                   entryWaves{ 1.0f };      // ring waves when bodies land in water (0 = off)
 		float                   headHeight{ 115.0f };
 		int                     underwaterDebug{ 0 };
 		int                     underwaterCameraSource{ 0 };
