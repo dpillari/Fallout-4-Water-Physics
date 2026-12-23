@@ -483,13 +483,18 @@ float WP_FoamField(float2 p, float t, float cover)
 	const float2 w  = float2(WP_Fbm(p * 0.45 + float2(1.7, 9.2) + t * 0.035), WP_Fbm(p * 0.45 + float2(8.3, 2.8) - t * 0.03));
 	const float2 pw = p + (w - 0.5) * 1.8;
 	const float  fine  = WP_ValueNoise(pw * 6.5 + t * 0.15);
-	const float  sheet = WP_Fbm(pw * 0.8) + (fine - 0.5) * 0.18;                      // big patches, ragged edge
-	const float  th    = 1.0 - cover * 0.7;
-	const float  s     = smoothstep(th, th + 0.1, sheet);
-	const float  edge  = WP_CellEdge(pw * 1.4 + 3.0 + w * 0.6);
-	const float  vein  = (1.0 - smoothstep(0.0, 0.06 + 0.3 * saturate(cover), edge)) * saturate(cover * 1.5);
-	const float  v     = vein * (0.45 + 0.55 * fine);                                  // veins thin out and break up
-	return saturate(max(s, v));
+	const float  mid   = WP_ValueNoise(pw * 2.3 + float2(5.5, 1.2));
+	// White sheets with ragged edges and dark islands, plus a wispy fringe around them.
+	const float  sheet = WP_Fbm(pw * 0.8) + (fine - 0.5) * 0.22;
+	const float  th    = 1.02 - cover * 0.5;
+	const float  s     = smoothstep(th, th + 0.08, sheet);
+	const float  halo  = smoothstep(th - 0.12, th, sheet) * smoothstep(0.3, 0.7, fine) * 0.8;
+	// Lace: broken veins of uneven width, only in patches, so clean dark water stays between.
+	const float  patch = smoothstep(0.42, 0.62, WP_Fbm(pw * 0.3 + float2(11.3, 4.1)) + cover * 0.45 - 0.2);
+	const float  edge  = WP_CellEdge(pw * 1.6 + 3.0 + float2(w.x * 1.4 + mid * 0.5, w.y * 1.4));
+	const float  width = (0.03 + 0.1 * saturate(cover)) * (0.3 + 1.4 * mid);
+	const float  vein  = (1.0 - smoothstep(width * 0.4, width, edge)) * patch * smoothstep(0.3, 0.55, fine * 0.5 + mid * 0.5);
+	return saturate(max(max(s, vein), halo));
 }
 
 float3 WP_Foam(float3 color, float3 toCam, float4 r0, float4 r1, float4 r2, float4 sunDir, float4 sunCol)
