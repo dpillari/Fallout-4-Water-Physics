@@ -172,6 +172,7 @@ namespace wp
 		waveGroups = ReadF("WaterTypes", "WaveGroups", waveGroups);
 		waveGroupSize = ReadF("WaterTypes", "WaveGroupSize", waveGroupSize);
 		crestWarp = ReadF("WaterTypes", "CrestWarp", crestWarp);
+		wakeMoveLimit = ReadF("WaterTypes", "WakeMoveLimit", wakeMoveLimit);
 		foamAmount = ReadF("Look", "FoamAmount", foamAmount);
 		subsurfaceStrength = ReadF("Look", "SubsurfaceStrength", subsurfaceStrength);
 		{

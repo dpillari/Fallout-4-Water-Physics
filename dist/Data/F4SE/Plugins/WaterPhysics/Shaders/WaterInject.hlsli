@@ -57,7 +57,7 @@ cbuffer WaterPhysicsCB : register(WP_CB_REG)
 	float4 wpSwellMix;    // x: cross-fade 0 (current) .. 1 (incoming), yz: anchor world XY the phases are relative to, w: how far the swell may move the surface (units)
 	float4 wpFoam;        // x: foam amount (kind of water x wind x strength), y: foam texture tile size (units), z: river streaks 0..1, w: flow speed
 	float4 wpFoam2;       // x: lingering foam strength (0 = none), y: foam texture loaded, z: shore strip width (water depth, units), w: shore strip strength
-	float4 wpWaves2;      // x: wave groups strength, y: group size (units), z: crest bend (units), -
+	float4 wpWaves2;      // x: wave groups strength, y: group size (units), z: crest bend (units), w: wake move limit (units)
 };
 
 // Per-pixel values handed from the normal hook to the end-of-shader effects.
@@ -253,26 +253,27 @@ float WP_Blast(float2 p, out float2 slope)
 // coarse waves plus (optionally) the fine ripples, now that the mesh is dense enough.
 float WP_Height(float2 worldXY)
 {
-	// SurfaceMoveLimit = 0 (default): the surface stays exactly where the game puts it. Any
-	// lift or drop makes overlapping/adjacent water meshes disagree (box outlines, flat holes
-	// in troughs and craters); the waves then live in the lighting, reflections and foam.
-	if (wpSwellMix.w <= 0.0) return 0.0;
-	float2 swellSlope;
-	const float swell = WP_Swell(worldXY, swellSlope);
-	float2 blastSlope;
-	const float blast = WP_Blast(worldXY, blastSlope);
-	// The game shades water as a flat plane (depth colour, refraction, shore fade). Big swell
-	// lifting the surface far above that plane breaks those (flat patches, water over sand), so
-	// the surface itself only moves up to wpSwellMix.w, mostly downward; the full wave shape
-	// stays in the lighting (normals, reflections, glints, foam).
-	const float H  = max(wpSwell.x, 1e-3);
-	const float Hc = min(wpSwell.x, max(wpSwellMix.w, 0.0));
-	const float swellGeom = swell * (Hc / H) - 0.5 * Hc;
-	// Wakes, craters and explosion rings get the same treatment: a soft limit (tanh) so big
-	// blasts move the surface a little and show their full size in the lighting and foam.
-	const float sim = (WP_HeightCoarseSmooth(worldXY) + WP_HeightFine(worldXY) * wpTess2.y) * wpParams.x * wpParams.w + blast * wpParams.x;
-	const float L2  = max(2.0 * wpSwellMix.w, 1.0);
-	return swellGeom + L2 * tanh(sim / L2);
+	// Big swell: only moves the surface when SurfaceMoveLimit > 0 (default 0). Lifting the
+	// whole sea makes the game's overlapping water meshes disagree (box outlines, flat gaps
+	// in troughs); its full shape is in the lighting either way.
+	float swellGeom = 0.0;
+	if (wpSwellMix.w > 0.0) {
+		float2 swellSlope;
+		const float swell = WP_Swell(worldXY, swellSlope);
+		const float H  = max(wpSwell.x, 1e-3);
+		const float Hc = min(wpSwell.x, wpSwellMix.w);
+		swellGeom = swell * (Hc / H) - 0.5 * Hc;
+	}
+	// Physics: wakes, bodies, landing rings, craters and explosion rings move the real
+	// surface, soft-limited to WakeMoveLimit (tanh) so huge blasts stay sane.
+	float sim = 0.0;
+	if (wpWaves2.w > 0.0) {
+		float2 blastSlope;
+		const float blast = WP_Blast(worldXY, blastSlope);
+		sim = (WP_HeightCoarseSmooth(worldXY) + WP_HeightFine(worldXY) * wpTess2.y) * wpParams.x * wpParams.w + blast * wpParams.x;
+		sim = wpWaves2.w * tanh(sim / wpWaves2.w);
+	}
+	return swellGeom + sim;
 }
 
 // Surface slope (dh/dx, dh/dy) of both layers: coarse at its true slope so lighting

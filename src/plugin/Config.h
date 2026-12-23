@@ -123,6 +123,7 @@ namespace wp
 		float shoreFoamWidth{ 10.0f };      // water depth the shore strip reaches (units)
 		float waveGroups{ 0.6f };           // swell comes in sets: some areas calmer, some bigger (0 = uniform)
 		float waveGroupSize{ 3000.0f };     // size of those areas (units)
+		float wakeMoveLimit{ 48.0f };       // how far wakes, landing rings and explosion waves move the surface (units; 0 = lighting only)
 		float crestWarp{ 90.0f };           // bends wave crests so they are not ruler-straight (units, 0 = off)
 		float foamAmount{ 0.15f };          // foam when [WaterTypes] AutoDetect=0
 		float subsurfaceStrength{ 1.2f };

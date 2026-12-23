@@ -66,7 +66,7 @@ namespace wp::render
 			float swellMix[4];     // cross-fade 0..1, anchor x, anchor y, -
 			float foam[4];         // amount, pattern size, river streaks, flow speed
 			float foam2[4];        // lingering foam strength, foam texture loaded (0/1), shore strip width, shore strip strength
-			float waves2[4];       // wave groups strength, group size, crest bend (units), -
+			float waves2[4];       // wave groups strength, group size, crest bend (units), wake move limit (units)
 		};
 
 		// ---- Swell patterns -------------------------------------------------------------
@@ -296,6 +296,7 @@ namespace wp::render
 			d.waves2[0] = std::clamp(cfg.waveGroups, 0.0f, 1.0f);
 			d.waves2[1] = std::max(cfg.waveGroupSize, 100.0f);
 			d.waves2[2] = std::max(cfg.crestWarp, 0.0f);
+			d.waves2[3] = std::max(cfg.wakeMoveLimit, 0.0f);
 			{
 				SwellShape target;
 				target.shortest = wl.shortest;
