@@ -236,7 +236,7 @@ namespace wp::game
 				auto* node = a_ref->Get3D();
 				if (!node) return RE::BSContainer::ForEachResult::kContinue;
 				const auto& b = node->worldBound;
-				const float r = std::clamp(b.radius, 3.0f, 150.0f);
+				const float r = std::clamp(b.fRadius, 3.0f, 150.0f);
 				const Vec3  c{ b.center.x, b.center.y, b.center.z };
 				if (!std::isfinite(c.x) || !std::isfinite(c.z)) return RE::BSContainer::ForEachResult::kContinue;
 				float waterZ = 0.0f;
