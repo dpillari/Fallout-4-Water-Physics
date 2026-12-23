@@ -262,10 +262,10 @@ namespace wp::game
 					if (cfg.objectSplashes > 0.0f && t.bottom > h.waterZ + 2.0f && bottom <= h.waterZ + 6.0f && vz < -80.0f && vz > -6000.0f) {
 						const float sp   = std::clamp(-vz / 700.0f, 0.2f, 3.0f);
 						const float mk   = std::cbrt(h.mass / 10.0f);              // 10 lb = 1, 100 lb ~2.2, 1000 lb ~4.6
-						const float ring = std::clamp(6.0f * mk * sp, 0.0f, 90.0f) * cfg.objectSplashes;
+						const float ring = std::clamp(10.0f * mk * sp, 0.0f, 90.0f) * cfg.objectSplashes;
 						const float crR  = std::clamp(h.r * 1.8f, 25.0f, 260.0f);
 						const float crD  = std::clamp(ring * 0.45f + 1.0f, 1.5f, 50.0f);
-						PushImpulse({ h.c.x, h.c.y, std::clamp(h.r, 6.0f, 60.0f), -2.5f * sp * mk * cfg.objectSplashes, crR, crD, ring >= 4.0f ? ring : 0.0f });
+						PushImpulse({ h.c.x, h.c.y, std::clamp(h.r, 6.0f, 60.0f), -2.5f * sp * mk * cfg.objectSplashes, crR, crD, ring >= 2.0f ? ring : 0.0f });
 						if (g_objLogged++ < 15)
 							log::info("object splash: {:08X} weight {:.1f} lb, size {:.0f}, falling {:.0f} units/s -> ring waves {:.1f}", h.id, h.mass, h.r, -vz, ring);
 					}
@@ -291,6 +291,14 @@ namespace wp::game
 				t.valid = true;
 			}
 			std::erase_if(g_objTracks, [&](const auto& kv) { return g_entryFrame - kv.second.seen > 30; });
+			static float nextLog = 0.0f;
+			if (g_objClock >= nextLog) {
+				nextLog = g_objClock + 10.0f;
+				int floatingN = 0;
+				for (const auto& h : hits)
+					if (h.c.z - h.r * 0.6f <= h.waterZ + 2.0f && h.c.z + h.r >= h.waterZ - 2.0f) ++floatingN;
+				if (!hits.empty()) log::info("objects near water: {} tracked, {} floating", hits.size(), floatingN);
+			}
 		}
 
 		void MainThreadUpdate()
@@ -455,26 +463,29 @@ namespace wp::game
 			for (const auto& e : list) {
 				if (cfg.explosionSplash <= 0.0f || !std::isfinite(e.x) || !std::isfinite(e.z) || !std::isfinite(e.radius)) continue;
 				const float blast = std::clamp(e.radius, 100.0f, 5000.0f);
-				const float reach = std::max(blast * 0.6f, 150.0f);
-				// Nearest water surface the blast can affect: from `reach` below it (blast above
-				// the water) to `blast` above it (grenade that sank before going off).
+				const float reach = std::max(blast * 0.6f, 150.0f);  // above the water
+				const float deep  = blast * 1.5f;                     // below it (sank before going off)
+				// Nearest water surface the blast can affect.
 				float waterZ = 0.0f, bestD = 1e30f;
 				for (float h : render::DetectedWaterHeights()) {
 					const float ab = e.z - h;
-					if (ab > reach || ab < -blast) continue;
+					if (ab > reach || ab < -deep) continue;
 					if (std::fabs(ab) < bestD) { bestD = std::fabs(ab); waterZ = h; }
 				}
 				if (bestD >= 1e29f) {
-					log::info("explosion at z {:.0f} (blast radius {:.0f}) ignored: no water surface within {:.0f} below / {:.0f} above it", e.z, blast, reach, blast);
+					log::info("explosion at z {:.0f} (blast radius {:.0f}) ignored: no water surface within {:.0f} below / {:.0f} above it", e.z, blast, reach, deep);
 					continue;
 				}
 				const float above = e.z - waterZ;  // explosions above the water still push it
-				const float prox = 1.0f - std::clamp(std::fabs(above) / reach, 0.0f, 1.0f);
+				// Above the water: fades out by `reach`. Underwater: a deep blast still heaves the
+				// surface, fading gently to a quarter at `deep`.
+				const float prox = above >= 0.0f ? 1.0f - std::clamp(above / reach, 0.0f, 1.0f)
+				                                 : 1.0f - 0.75f * std::pow(std::clamp(-above / deep, 0.0f, 1.0f), 1.5f);
 				const float r = std::clamp(blast * 0.5f, 150.0f, 450.0f);
 				const float depth = std::clamp(r * 0.2f, 30.0f, 90.0f) * prox * cfg.explosionSplash;
-				// Rings: grenade-sized (blast 500) gets ExplosionWaveHeight, growing with the blast
-				// radius up to 2x (mini nuke and bigger).
-				const float ring = cfg.explosionWaveHeight * std::clamp(blast / 500.0f, 0.5f, 2.0f) * std::max(prox, 0.25f) * cfg.explosionSplash;
+				// Rings: grenade (blast radius 500) gets ExplosionWaveHeight, mini nuke (850) and
+				// anything bigger 2x, smaller blasts down to half.
+				const float ring = cfg.explosionWaveHeight * std::clamp(1.0f + (blast - 500.0f) / 350.0f, 0.5f, 2.0f) * std::max(prox, 0.25f) * cfg.explosionSplash;
 				PushImpulse({ e.x, e.y, std::min(r * 0.5f, 120.0f), -8.0f * prox * cfg.explosionSplash, r, depth, ring });
 				log::info("explosion splash: blast radius {:.0f}, {:.0f} units above water, crater r {:.0f} depth {:.0f}, ring waves {:.0f}", blast, above, r, depth, ring);
 			}
