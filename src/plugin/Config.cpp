@@ -167,7 +167,6 @@ namespace wp
 		foamLifetime = ReadF("Look", "FoamLifetime", foamLifetime);
 		foamTurbulence = ReadF("Look", "FoamTurbulence", foamTurbulence);
 		foamImpacts = ReadF("Look", "FoamImpacts", foamImpacts);
-		fineRipples = ReadF("Look", "FineRipples", fineRipples);
 		shoreFoam = ReadF("Look", "ShoreFoam", shoreFoam);
 		shoreFoamWidth = ReadF("Look", "ShoreFoamWidth", shoreFoamWidth);
 		waveGroups = ReadF("WaterTypes", "WaveGroups", waveGroups);
@@ -220,6 +219,9 @@ namespace wp
 		underwaterBubbles = ReadB("Underwater", "Bubbles", underwaterBubbles);
 		cameraBubbles = ReadF("Underwater", "CameraBubbles", cameraBubbles);
 		entryWaves = ReadF("Splashes", "EntryWaves", entryWaves);
+		objectSplashes = ReadF("Splashes", "ObjectSplashes", objectSplashes);
+		floatingRipples = ReadF("Splashes", "FloatingRipples", floatingRipples);
+		objectMaxDistance = ReadF("Splashes", "ObjectMaxDistance", objectMaxDistance);
 		headHeight = ReadF("Underwater", "HeadHeight", headHeight);
 		underwaterDebug = ReadI("Underwater", "Debug", underwaterDebug);
 		underwaterCameraSource = ReadI("Underwater", "CameraSource", underwaterCameraSource);

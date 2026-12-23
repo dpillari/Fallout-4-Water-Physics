@@ -30,7 +30,7 @@ cbuffer WaterPhysicsCB : register(WP_CB_REG)
 	float4 wpWater;   // waterZ, coarseEnabled, -, -
 	float4 wpTess;    // spacing (units per segment), near, far, maxFactor
 	float4 wpGrid2;   // coarse: originX, originY, cellSize, gridSize
-	float4 wpTess2;   // geometry-shader subdivision (1..4), fine-layer geometry scale, refraction strength, fine ripples
+	float4 wpTess2;   // geometry-shader subdivision (1..4), fine-layer geometry scale, refraction strength, -
 	float4 wpSwell;   // ambient swell: height (units), shortest wavelength, longest wavelength, wind angle (rad)
 	float4 wpSwell2;  // speed multiplier, crest sharpness, direction spread (rad), -
 	float4 wpLook;    // glitter strength, glitter sharpness, subsurface strength, -
@@ -149,7 +149,7 @@ float WP_SwellSet(float2 p, float4 sw, float4 sw2, float4 ph0, float4 ph1, out f
 
 // The swell: the current pattern, cross-faded into the incoming one while the waves change
 // (new water type, wind turning). Nothing slides; the new waves fade in where they are.
-float WP_Swell(float2 p, out float2 slope)
+float WP_SwellCalc(float2 p, out float2 slope)
 {
 	slope = 0;
 	if (wpSwell.x <= 0.0 || wpParams.w <= 0.0) return 0.0;
@@ -165,6 +165,24 @@ float WP_Swell(float2 p, out float2 slope)
 	const float g  = rsqrt(max((1.0 - b) * (1.0 - b) + b * b, 0.25));  // keep the height while two patterns mix
 	slope = lerp(sA, sB, b) * g;
 	return lerp(hA, hB, b) * g;
+}
+
+// Per-pixel/vertex cache: the swell, rings and slope are asked for several times at the
+// same point (normal, refraction, sun, foam); work each out once.
+static float2 wpSwKey = float2(3.4e38, 3.4e38);
+static float  wpSwH = 0, wpSwCrest = 0, wpSwTrail = 0;
+static float2 wpSwS = 0;
+float WP_Swell(float2 p, out float2 slope)
+{
+	if (all(p == wpSwKey)) {
+		slope = wpSwS; wpCrestOut = wpSwCrest; wpTrailOut = wpSwTrail;
+		return wpSwH;
+	}
+	wpCrestOut = 0; wpTrailOut = 0;
+	wpSwH = WP_SwellCalc(p, wpSwS);
+	wpSwKey = p; wpSwCrest = wpCrestOut; wpSwTrail = wpTrailOut;
+	slope = wpSwS;
+	return wpSwH;
 }
 
 
@@ -209,7 +227,7 @@ float WP_HeightCoarseSmooth(float2 worldXY)
 // Explosion rings: a smooth packet of ~3 crests travelling outward from each blast at
 // wpBlast.x, spreading (1/sqrt r) and fading over time. Analytic, so it stays tall and
 // smooth however far it travels. Returns height; slope gets dh/dx, dh/dy.
-float WP_Blast(float2 p, out float2 slope)
+float WP_BlastCalc(float2 p, out float2 slope)
 {
 	slope = 0;
 	const int n = (int)wpBlast.w;
@@ -249,6 +267,16 @@ float WP_Blast(float2 p, out float2 slope)
 	return h;
 }
 
+static float2 wpBlKey = float2(3.4e38, 3.4e38);
+static float  wpBlH = 0;
+static float2 wpBlS = 0;
+float WP_Blast(float2 p, out float2 slope)
+{
+	if (!all(p == wpBlKey)) { wpBlH = WP_BlastCalc(p, wpBlS); wpBlKey = p; }
+	slope = wpBlS;
+	return wpBlH;
+}
+
 // Geometry displacement (world units) used by the vertex / domain / geometry shaders:
 // coarse waves plus (optionally) the fine ripples, now that the mesh is dense enough.
 float WP_Height(float2 worldXY)
@@ -278,7 +306,7 @@ float WP_Height(float2 worldXY)
 
 // Surface slope (dh/dx, dh/dy) of both layers: coarse at its true slope so lighting
 // matches the moving geometry, fine scaled by normalStrength.
-float2 WP_Slope(float2 worldXY)
+float2 WP_SlopeCalc(float2 worldXY)
 {
 	float  e1 = max(wpGrid.z, 1.0);
 	float2 s1 = float2(WP_HeightFine(worldXY + float2(e1, 0)) - WP_HeightFine(worldXY - float2(e1, 0)),
@@ -296,36 +324,18 @@ float2 WP_Slope(float2 worldXY)
 	return (s1 * wpParams.y + s2 * wpParams.x) * wpParams.w + swellSlope + blastSlope * wpParams.x;
 }
 
+static float2 wpSlKey = float2(3.4e38, 3.4e38);
+static float2 wpSlV = 0;
+float2 WP_Slope(float2 worldXY)
+{
+	if (!all(worldXY == wpSlKey)) { wpSlV = WP_SlopeCalc(worldXY); wpSlKey = worldXY; }
+	return wpSlV;
+}
+
 float3 WP_Normal(float2 worldXY)
 {
 	float2 s = WP_Slope(worldXY);
 	return normalize(float3(-s, 1.0));
-}
-
-// Fine ripples: six small wind waves (8-55 cm) with real deep-water speeds, spread around
-// the wind direction, in gusty patches. Each one fades out once it gets smaller than a few
-// pixels, so they only show close to the camera and never shimmer. Returns a slope.
-float2 WP_FineRipples(float2 p)
-{
-	if (wpTess2.w <= 0.0 || wpParams.w <= 0.0) return 0;
-	const float  t     = wpParams.z;
-	const float  foot  = max(length(fwidth(p)), 1e-3);                 // world units per pixel
-	const float  wind  = wpSwell.w;
-	const float  gust  = 0.45 + 0.75 * smoothstep(0.25, 0.8, WP_GNoise(p / 350.0 + float2(t * 0.04, -t * 0.03)));
-	const float  rough = clamp(0.5 + wpSwell.x / 40.0, 0.5, 1.5);
-	const float  L[6]  = { 8.0, 11.0, 15.0, 21.0, 29.0, 40.0 };
-	const float  A[6]  = { -0.9, 0.5, -0.3, 1.1, 0.15, -0.6 };
-	float2 s = 0;
-	[unroll] for (int i = 0; i < 6; ++i) {
-		const float  k   = 6.2831853 / L[i];
-		const float  w   = sqrt(686.0 * k);                               // deep water: w^2 = g k (g ~ 686 units/s^2)
-		const float  per = 6.2831853 / w;
-		const float2 d   = float2(cos(wind + A[i]), sin(wind + A[i]));
-		const float  ph  = k * dot(p, d) - w * fmod(t, per * 64.0);
-		const float  lod = saturate(L[i] / (foot * 6.0) - 0.5);           // gone below ~6 px per wave
-		s += d * (0.05 * cos(ph) * lod);
-	}
-	return s * wpTess2.w * gust * rough;
 }
 
 // Blend the sim normal into an existing (world-space, z-up) water normal.
@@ -338,7 +348,6 @@ float3 WP_PerturbNormal(float3 n, float2 worldXY)
 	// it in proportion; the lost detail becomes roughness for the sun highlight (WP_Alpha).
 	const float v = length(fwidth(r.xy));
 	r.xy *= 1.0 / (1.0 + 3.0 * v);
-	r.xy += WP_FineRipples(worldXY);
 	return normalize(r);
 }
 
@@ -654,11 +663,37 @@ float3 WP_Foam(float3 color, float3 toCam, float4 r0, float4 r1, float4 r2, floa
 
 // Tessellation factor for an edge between two camera-relative world positions:
 // subdivide to ~wpTess.x units per segment near the camera, fading to 1 by wpTess.z.
+// How far out subdividing is useful. With the swell lighting-only (SurfaceMoveLimit 0) the
+// surface only moves inside the wave simulation around the player, so stop there.
+float2 WP_TessRange()
+{
+	float nearD = wpTess.y, farD = wpTess.z;
+	if (wpSwellMix.w <= 0.0) {
+		const float reach = 0.55 * max(wpGrid2.z * wpGrid2.w, wpGrid.z * wpGrid.w);
+		farD  = min(farD, reach);
+		nearD = min(nearD, reach * 0.75);
+	}
+	return float2(nearD, farD);
+}
+
 float WP_EdgeFactor(float3 a, float3 b)
 {
 	float len  = length(a - b);
 	float dist = length(0.5 * (a + b));
 	float f    = len / max(wpTess.x, 1.0);
-	float t    = saturate((dist - wpTess.y) / max(wpTess.z - wpTess.y, 1.0));
+	const float2 rng = WP_TessRange();
+	float t    = saturate((dist - rng.x) / max(rng.y - rng.x, 1.0));
 	return clamp(lerp(f, 1.0, t), 1.0, max(wpTess.w, 1.0));
+}
+
+// Geometry-shader split for one tessellated triangle: only as fine as needed to reach the
+// target spacing (Spacing / GeometrySubdivision), and not at all outside the moving area.
+int WP_GSSplit(float3 a, float3 b, float3 c)
+{
+	const int   nMax = clamp((int)wpTess2.x, 1, 4);
+	const float e    = max(length(a - b), max(length(b - c), length(c - a)));
+	const float d    = length((a + b + c) / 3.0);
+	if (d > WP_TessRange().y) return 1;
+	const float target = max(wpTess.x / nMax, 1.0);
+	return clamp((int)ceil(e / target - 0.05), 1, nMax);
 }

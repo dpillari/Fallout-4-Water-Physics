@@ -129,3 +129,11 @@ git clone --recurse-submodules https://github.com/libxse/commonlibf4 lib/commonl
 xmake build
 ```
 Core tests on any OS: `cmake -S tests -B build-tests && cmake --build build-tests`.
+
+### Objects in water
+Loose physics objects (junk, weapons, armor, chems, books, ammo, barrels and other movable
+clutter) within `ObjectMaxDistance` make ring waves when they fall into water: heavier and
+faster objects make bigger rings (`[Splashes] ObjectSplashes`). Objects floating in the water
+send out soft ripples now and then and leave a wake when they drift (`FloatingRipples`).
+Weight comes from the item's own weight where it has one, otherwise from its size.
+

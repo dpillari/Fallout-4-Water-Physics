@@ -182,7 +182,7 @@ void WP_EmitCP(WP_CP p, inout TriangleStream<WP_DSOut> os)
 [maxvertexcount(24)]
 void GSMain(triangle WP_CP t[3], inout TriangleStream<WP_DSOut> os)
 {
-	const int   n   = clamp((int)wpTess2.x, 1, 4);
+	const int   n   = WP_GSSplit(WP_RelWorld(t[0].v0.xyz), WP_RelWorld(t[1].v0.xyz), WP_RelWorld(t[2].v0.xyz));
 	const float inv = 1.0 / n;
 	[loop] for (int j = 0; j < n; ++j) {
 		const int k = n - j;

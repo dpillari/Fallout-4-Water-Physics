@@ -159,6 +159,140 @@ namespace wp::game
 			a_t.valid = true;
 		}
 
+		// ---- Loose physics objects: splashing into water and floating in it --------------
+		struct ObjTrack
+		{
+			Vec3  c{};
+			float bottom{ 0 };
+			float nextBob{ 0 };
+			int   seen{ 0 };
+			bool  valid{ false };
+		};
+		std::unordered_map<std::uint32_t, ObjTrack> g_objTracks;
+		float                                       g_objClock{ 0 };
+		int                                         g_objLogged{ 0 };
+		std::uint32_t                               g_bobSeed{ 12345 };
+
+		float Rand01()
+		{
+			g_bobSeed = g_bobSeed * 1664525u + 1013904223u;
+			return static_cast<float>((g_bobSeed >> 8) & 0xFFFF) / 65535.0f;
+		}
+
+		// Weight in pounds: the item's own weight where the game has one, else a guess from size.
+		float ObjectMass(RE::TESBoundObject* a_base, float a_r)
+		{
+			float w = 0.0f;
+			switch (a_base->GetFormType()) {
+			case RE::ENUM_FORM_ID::kMISC: w = static_cast<RE::TESObjectMISC*>(a_base)->weight; break;
+			case RE::ENUM_FORM_ID::kALCH: w = static_cast<RE::AlchemyItem*>(a_base)->weight; break;
+			case RE::ENUM_FORM_ID::kBOOK: w = static_cast<RE::TESObjectBOOK*>(a_base)->weight; break;
+			case RE::ENUM_FORM_ID::kAMMO: w = static_cast<RE::TESAmmo*>(a_base)->weight; break;
+			case RE::ENUM_FORM_ID::kNOTE: w = static_cast<RE::BGSNote*>(a_base)->weight; break;
+			default: break;
+			}
+			if (!(w > 0.05f)) {
+				const float s = a_r / 8.0f;
+				w = 2.0f * s * s * s;  // a barrel (r ~30) ~100 lb, a can ~0.5 lb
+			}
+			return std::clamp(w, 0.1f, 2000.0f);
+		}
+
+		bool IsLooseObjectType(RE::ENUM_FORM_ID a_t)
+		{
+			using T = RE::ENUM_FORM_ID;
+			return a_t == T::kMISC || a_t == T::kWEAP || a_t == T::kARMO || a_t == T::kAMMO || a_t == T::kALCH ||
+			       a_t == T::kBOOK || a_t == T::kKEYM || a_t == T::kNOTE || a_t == T::kMSTT || a_t == T::kINGR;
+		}
+
+		void UpdateObjects(float a_dt)
+		{
+			const auto& cfg = Config::Get();
+			if (!cfg.splashesEnabled || (cfg.objectSplashes <= 0.0f && cfg.floatingRipples <= 0.0f) || a_dt <= 0.0f) {
+				g_objTracks.clear();
+				return;
+			}
+			auto* tes = RE::TES::GetSingleton();
+			auto* player = RE::PlayerCharacter::GetSingleton();
+			if (!tes || !player) return;
+			g_objClock += a_dt;
+			if (render::DetectedWaterHeights().empty()) {
+				g_objTracks.clear();
+				return;
+			}
+
+			struct Hit
+			{
+				std::uint32_t id;
+				Vec3          c;
+				float         r, mass, waterZ, d2;
+			};
+			std::vector<Hit> hits;
+			const auto&      pl = player->data.location;
+			tes->ForEachReferenceInRange(player, cfg.objectMaxDistance, [&](RE::TESObjectREFR* a_ref) {
+				if (!a_ref || a_ref == player || a_ref->IsDisabled() || a_ref->IsDeleted()) return RE::BSContainer::ForEachResult::kContinue;
+				auto* base = a_ref->GetObjectReference();
+				if (!base || !IsLooseObjectType(base->GetFormType())) return RE::BSContainer::ForEachResult::kContinue;
+				auto* node = a_ref->Get3D();
+				if (!node) return RE::BSContainer::ForEachResult::kContinue;
+				const auto& b = node->worldBound;
+				const float r = std::clamp(b.radius, 3.0f, 150.0f);
+				const Vec3  c{ b.center.x, b.center.y, b.center.z };
+				if (!std::isfinite(c.x) || !std::isfinite(c.z)) return RE::BSContainer::ForEachResult::kContinue;
+				float waterZ = 0.0f;
+				if (!render::WaterHeightNear(Vec3{ c.x, c.y, c.z - r }, waterZ) || c.z - r > waterZ + 400.0f || c.z + r < waterZ - 200.0f)
+					return RE::BSContainer::ForEachResult::kContinue;
+				const float dx = c.x - pl.x, dy = c.y - pl.y;
+				hits.push_back({ a_ref->GetFormID(), c, r, ObjectMass(base, r), waterZ, dx * dx + dy * dy });
+				return RE::BSContainer::ForEachResult::kContinue;
+			});
+			// Nearest 48 only: keeps the cost flat in junk-filled places.
+			if (hits.size() > 48) {
+				std::nth_element(hits.begin(), hits.begin() + 48, hits.end(), [](const Hit& a, const Hit& b) { return a.d2 < b.d2; });
+				hits.resize(48);
+			}
+
+			for (const auto& h : hits) {
+				auto&       t = g_objTracks[h.id];
+				const float bottom = h.c.z - h.r * 0.6f;
+				const bool  floating = bottom <= h.waterZ + 2.0f && h.c.z + h.r >= h.waterZ - 2.0f;
+				if (t.valid) {
+					const float vz = (bottom - t.bottom) / a_dt;
+					// Splash: crossed the surface going down this frame.
+					if (cfg.objectSplashes > 0.0f && t.bottom > h.waterZ + 2.0f && bottom <= h.waterZ + 6.0f && vz < -80.0f && vz > -6000.0f) {
+						const float sp   = std::clamp(-vz / 700.0f, 0.2f, 3.0f);
+						const float mk   = std::cbrt(h.mass / 10.0f);              // 10 lb = 1, 100 lb ~2.2, 1000 lb ~4.6
+						const float ring = std::clamp(6.0f * mk * sp, 0.0f, 90.0f) * cfg.objectSplashes;
+						const float crR  = std::clamp(h.r * 1.8f, 25.0f, 260.0f);
+						const float crD  = std::clamp(ring * 0.45f + 1.0f, 1.5f, 50.0f);
+						PushImpulse({ h.c.x, h.c.y, std::clamp(h.r, 6.0f, 60.0f), -2.5f * sp * mk * cfg.objectSplashes, crR, crD, ring >= 4.0f ? ring : 0.0f });
+						if (g_objLogged++ < 15)
+							log::info("object splash: {:08X} weight {:.1f} lb, size {:.0f}, falling {:.0f} units/s -> ring waves {:.1f}", h.id, h.mass, h.r, -vz, ring);
+					}
+					// Floating: drift wakes, and soft ripples now and then as it bobs.
+					if (floating && cfg.floatingRipples > 0.0f) {
+						const Vec3 c{ h.c.x, h.c.y, h.waterZ };
+						const Vec3 p{ t.c.x, t.c.y, h.waterZ };
+						if (std::hypot(c.x - p.x, c.y - p.y) > 0.5f)
+							PushSphereMove({ p, c, std::clamp(h.r * 0.7f, 4.0f, 120.0f), h.waterZ });
+						if (g_objClock >= t.nextBob) {
+							const float mk = std::cbrt(h.mass / 10.0f);
+							PushImpulse({ h.c.x, h.c.y, std::clamp(h.r * 0.8f, 5.0f, 50.0f), -1.2f * mk * cfg.floatingRipples,
+								std::clamp(h.r * 1.2f, 20.0f, 150.0f), std::clamp(0.8f * mk, 0.4f, 4.0f) * cfg.floatingRipples, 0.0f });
+							t.nextBob = g_objClock + 1.2f + 1.6f * Rand01();
+						}
+					}
+				} else {
+					t.nextBob = g_objClock + 2.0f * Rand01();
+				}
+				t.c = h.c;
+				t.bottom = bottom;
+				t.seen = g_entryFrame;
+				t.valid = true;
+			}
+			std::erase_if(g_objTracks, [&](const auto& kv) { return g_entryFrame - kv.second.seen > 30; });
+		}
+
 		void MainThreadUpdate()
 		{
 			g_taskPending = false;
@@ -196,6 +330,7 @@ namespace wp::game
 				if (!have) have = render::WaterHeightNear(Vec3{ loc.x, loc.y, loc.z }, wz);
 				EntryWave(g_playerEntry, loc.x, loc.y, loc.z, cfg.playerRadius, have, wz, dt);
 			}
+			UpdateObjects(dt);
 			if (!cfg.actorsEnabled) {
 				g_lastActorPos.clear();
 				g_actorsInWater = 0;
@@ -337,8 +472,9 @@ namespace wp::game
 				const float prox = 1.0f - std::clamp(std::fabs(above) / reach, 0.0f, 1.0f);
 				const float r = std::clamp(blast * 0.5f, 150.0f, 450.0f);
 				const float depth = std::clamp(r * 0.2f, 30.0f, 90.0f) * prox * cfg.explosionSplash;
-				// Rings: grenade-sized (blast 500) gets ExplosionWaveHeight; bigger blasts more, up to 2x.
-				const float ring = cfg.explosionWaveHeight * std::clamp(std::sqrt(blast / 500.0f), 0.5f, 2.0f) * std::max(prox, 0.25f) * cfg.explosionSplash;
+				// Rings: grenade-sized (blast 500) gets ExplosionWaveHeight, growing with the blast
+				// radius up to 2x (mini nuke and bigger).
+				const float ring = cfg.explosionWaveHeight * std::clamp(blast / 500.0f, 0.5f, 2.0f) * std::max(prox, 0.25f) * cfg.explosionSplash;
 				PushImpulse({ e.x, e.y, std::min(r * 0.5f, 120.0f), -8.0f * prox * cfg.explosionSplash, r, depth, ring });
 				log::info("explosion splash: blast radius {:.0f}, {:.0f} units above water, crater r {:.0f} depth {:.0f}, ring waves {:.0f}", blast, above, r, depth, ring);
 			}

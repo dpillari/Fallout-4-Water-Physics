@@ -119,7 +119,6 @@ namespace wp
 		float foamLifetime{ 3.0f };         // seconds for lingering foam to halve
 		float foamTurbulence{ 1.0f };       // foam from churning water (wakes, craters, landings)
 		float foamImpacts{ 1.0f };          // foam dropped by explosions and bodies landing
-		float fineRipples{ 1.0f };          // small fast ripples close to the camera (0 = off)
 		float shoreFoam{ 1.0f };            // strip of foam where water meets shores, rocks, legs (0 = off)
 		float shoreFoamWidth{ 10.0f };      // water depth the shore strip reaches (units)
 		float waveGroups{ 0.6f };           // swell comes in sets: some areas calmer, some bigger (0 = uniform)
@@ -159,6 +158,9 @@ namespace wp
 		bool                    underwaterBubbles{ false };
 		float                   cameraBubbles{ 1.0f };   // bubbles streaming up the lens under water (0 = off)
 		float                   entryWaves{ 1.0f };      // ring waves when bodies land in water (0 = off)
+		float                   objectSplashes{ 1.0f };  // loose objects falling into water: rings by weight and speed (0 = off)
+		float                   floatingRipples{ 1.0f }; // ripples around objects floating in water (0 = off)
+		float                   objectMaxDistance{ 2500.0f };
 		float                   headHeight{ 115.0f };
 		int                     underwaterDebug{ 0 };
 		int                     underwaterCameraSource{ 0 };
