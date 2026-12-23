@@ -585,8 +585,12 @@ float3 WP_Foam(float3 color, float3 toCam, float4 r0, float4 r1, float4 r2, floa
 	const float river = wpFoam.z * 0.5 * smoothstep(0.3, 0.8, WP_GNoise(wpXY / 400.0 + float2(t * 0.02, 0)));
 	const float swellFoam = wpFoam.x * saturate(crest * 0.8 + trail * 1.5);
 	const float ring = saturate((blast - 3.0) / 14.0);
-	float cover = saturate(max(max(swellFoam, field), ring) + river + shore);
+	// Open-water foam (crests, lingering, rings, rivers) at half amount and half opacity;
+	// the shore strip keeps its full amount and opacity.
+	const float other = saturate(max(max(swellFoam, field), ring) + river) * 0.5;
+	float cover = saturate(other + shore);
 	if (cover <= 0.003) return color;
+	const float alphaMul = lerp(0.5, 1.0, saturate(shore / max(other + shore, 1e-3)));
 
 	float foam, detail = 0.85;
 	if (wpFoam2.y > 0.0) {
@@ -618,7 +622,7 @@ float3 WP_Foam(float3 color, float3 toCam, float4 r0, float4 r1, float4 r2, floa
 	const float  amb = dot(color, float3(0.3, 0.59, 0.11));
 	const float3 lit = sun * (0.3 + 0.55 * saturate(dot(N, normalize(sunDir.xyz)) * 0.7 + 0.3)) + max(amb * 1.4, 0.02);
 	const float3 foamCol = lit * detail * lerp(float3(0.80, 0.86, 0.88), float3(0.95, 0.95, 0.93), detail);
-	return lerp(color, foamCol, foam * lerp(0.6, 0.92, saturate((detail - 0.72) / 0.28)));
+	return lerp(color, foamCol, foam * alphaMul * lerp(0.6, 0.92, saturate((detail - 0.72) / 0.28)));
 }
 
 // Tessellation factor for an edge between two camera-relative world positions:

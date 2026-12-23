@@ -1291,6 +1291,19 @@ namespace wp::render
 		std::thread([gen, vsList, psList] {
 			const auto dir = ShaderDir() / "replace";
 			int        ok = 0, failed = 0;
+			// Underwater first: it is one shader, and the water variants take minutes in total.
+			if (g_replGeneration == gen) {
+				const auto uf = ShaderDir() / "Underwater.hlsl";
+				ComPtr<ID3D11PixelShader> ups;
+				if (auto uc = std::filesystem::exists(uf) ? Compile(uf, "ps_5_0") : nullptr;
+					uc && SUCCEEDED(g_dev->CreatePixelShader(uc->GetBufferPointer(), uc->GetBufferSize(), nullptr, &ups))) {
+					std::lock_guard l(g_replMutex);
+					g_underPS = ups;
+					log::info("underwater shader ready");
+				} else {
+					log::warn("underwater shader not available (vanilla underwater look stays)");
+				}
+			}
 			auto       work = [&](std::uint64_t a_hash, bool a_vs) {
                 if (g_replGeneration != gen) return;
                 const auto f = dir / std::format("{}_{}.hlsl", a_vs ? "vs" : "ps", HashStr(a_hash));
@@ -1353,18 +1366,6 @@ namespace wp::render
 				if (g_replGeneration != gen) break;
 				g_tess[h] = std::move(set);
 				++tessOk;
-			}
-			if (g_replGeneration == gen) {
-				const auto uf = ShaderDir() / "Underwater.hlsl";
-				ComPtr<ID3D11PixelShader> ups;
-				if (auto uc = std::filesystem::exists(uf) ? Compile(uf, "ps_5_0") : nullptr;
-					uc && SUCCEEDED(g_dev->CreatePixelShader(uc->GetBufferPointer(), uc->GetBufferSize(), nullptr, &ups))) {
-					std::lock_guard l(g_replMutex);
-					g_underPS = ups;
-					log::info("underwater shader ready");
-				} else {
-					log::warn("underwater shader not available (vanilla underwater look stays)");
-				}
 			}
 			log::info("replacement shaders ready: {} compiled, {} tessellation sets, {} failed (failed ones stay vanilla; see errors above)",
 				ok, tessOk, failed);
