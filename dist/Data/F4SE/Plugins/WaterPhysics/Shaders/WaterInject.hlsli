@@ -222,7 +222,11 @@ float WP_Height(float2 worldXY)
 	const float H  = max(wpSwell.x, 1e-3);
 	const float Hc = min(wpSwell.x, max(wpSwellMix.w, 0.0));
 	const float swellGeom = swell * (Hc / H) - 0.5 * Hc;
-	return (WP_HeightCoarseSmooth(worldXY) + WP_HeightFine(worldXY) * wpTess2.y) * wpParams.x * wpParams.w + swellGeom + blast * wpParams.x;
+	// Wakes, craters and explosion rings get the same treatment: a soft limit (tanh) so big
+	// blasts move the surface a little and show their full size in the lighting and foam.
+	const float sim = (WP_HeightCoarseSmooth(worldXY) + WP_HeightFine(worldXY) * wpTess2.y) * wpParams.x * wpParams.w + blast * wpParams.x;
+	const float L2  = max(2.0 * wpSwellMix.w, 1.0);
+	return swellGeom + L2 * tanh(sim / L2);
 }
 
 // Surface slope (dh/dx, dh/dy) of both layers: coarse at its true slope so lighting
@@ -255,7 +259,13 @@ float3 WP_Normal(float2 worldXY)
 float3 WP_PerturbNormal(float3 n, float2 worldXY)
 {
 	float3 s = WP_Normal(worldXY);
-	return normalize(float3(n.xy + s.xy, n.z * s.z));
+	float3 r = normalize(float3(n.xy + s.xy, n.z * s.z));
+	// Distance breakup fix: ripple detail that changes faster from pixel to pixel than the
+	// screen can show (far water) turns into stripes and sparkle in the reflections. Flatten
+	// it in proportion; the lost detail becomes roughness for the sun highlight (WP_Alpha).
+	const float v = length(fwidth(r.xy));
+	r.xy *= 1.0 / (1.0 + 3.0 * v);
+	return normalize(r);
 }
 
 // Extra screen-space refraction offset from the simulated surface slope (same direction
@@ -442,31 +452,44 @@ float WP_Fbm(float2 p)
 	return 0.55 * WP_ValueNoise(p) + 0.3 * WP_ValueNoise(p * 2.03 + 7.1) + 0.15 * WP_ValueNoise(p * 4.11 + 3.7);
 }
 
-// Bubbly foam texture: round bubbles of mixed sizes with bright rims, packed in clusters.
-float WP_BubbleLayer(float2 p, float t)
+// ---- Foam pattern ------------------------------------------------------------------------
+// Looks like river/surf foam: connected white sheets and veins with ragged, wispy edges and
+// islands of dark water showing through, stretched along the flow and always shifting.
+// Built from domain-warped noise (sheets), warped cell borders (veins around the dark
+// islands) and fine noise eating at the edges. Two copies of it slide along the flow half a
+// cycle apart and cross-fade, so it moves forever without smearing (flow-map technique).
+
+// Distance to the nearest cell border: 0 on the border (veins), larger inside a cell.
+float WP_CellEdge(float2 p)
 {
 	const float2 c = floor(p), f = frac(p);
-	float v = 0.0;
+	float d1 = 8.0, d2 = 8.0;
 	[unroll] for (int j = -1; j <= 1; ++j) {
 		[unroll] for (int i = -1; i <= 1; ++i) {
-			const float2 g  = float2(i, j);
-			const float2 o  = WP_Hash2(c + g);
-			const float2 cp = g + 0.2 + 0.6 * o + 0.05 * sin(t * 0.7 + o * 6.2831853);  // slow jiggle
-			const float  r  = 0.22 + 0.3 * frac(o.x * 7.31 + o.y * 3.17);
-			const float  d  = length(cp - f);
-			const float  in_ = 1.0 - smoothstep(r * 0.82, r, d);
-			const float  rim = smoothstep(r * 0.45, r * 0.9, d) * in_;
-			v = max(v, in_ * 0.55 + rim * 0.6);
+			const float2 g = float2(i, j);
+			const float2 r = g + WP_Hash2(c + g) - f;
+			const float  d = dot(r, r);
+			d2 = min(d2, max(d1, d));
+			d1 = min(d1, d);
 		}
 	}
-	return v;
+	return sqrt(d2) - sqrt(d1);
 }
 
-float WP_FoamTexture(float2 q, float t)
+// cover: how much foam (0 none, ~0.3 veins and streaks, ~1 mostly white water).
+float WP_FoamField(float2 p, float t, float cover)
 {
-	const float b = 0.5 * WP_BubbleLayer(q * 2.2, t) + 0.35 * WP_BubbleLayer(q * 5.1 + 11.3, t * 1.3) + 0.25 * WP_BubbleLayer(q * 11.7 + 4.1, t * 1.7);
-	// Far away the bubbles are smaller than a pixel: use their average instead of noise.
-	return lerp(0.5, saturate(b), saturate(1.6 - length(fwidth(q * 11.7)) * 1.2));
+	// Warp the space with slow-moving noise: everything bends and churns.
+	const float2 w  = float2(WP_Fbm(p * 0.45 + float2(1.7, 9.2) + t * 0.035), WP_Fbm(p * 0.45 + float2(8.3, 2.8) - t * 0.03));
+	const float2 pw = p + (w - 0.5) * 1.8;
+	const float  fine  = WP_ValueNoise(pw * 6.5 + t * 0.15);
+	const float  sheet = WP_Fbm(pw * 0.8) + (fine - 0.5) * 0.18;                      // big patches, ragged edge
+	const float  th    = 1.0 - cover * 0.7;
+	const float  s     = smoothstep(th, th + 0.1, sheet);
+	const float  edge  = WP_CellEdge(pw * 1.4 + 3.0 + w * 0.6);
+	const float  vein  = (1.0 - smoothstep(0.0, 0.06 + 0.3 * saturate(cover), edge)) * saturate(cover * 1.5);
+	const float  v     = vein * (0.45 + 0.55 * fine);                                  // veins thin out and break up
+	return saturate(max(s, v));
 }
 
 float3 WP_Foam(float3 color, float3 toCam, float4 r0, float4 r1, float4 r2, float4 sunDir, float4 sunCol)
@@ -475,7 +498,7 @@ float3 WP_Foam(float3 color, float3 toCam, float4 r0, float4 r1, float4 r2, floa
 	const float t = wpParams.z;
 
 	// Where: the crests of the big swell waves (kind of water x wind), the moving water of the
-	// wave layer (wakes, bodies landing, explosion craters) and the explosion/landing rings.
+	// wave layer (wakes, bodies landing, explosion craters), explosion/landing rings, rivers.
 	float2 sl;
 	WP_Swell(wpXY, sl);
 	const float crest = wpCrestOut;
@@ -483,26 +506,37 @@ float3 WP_Foam(float3 color, float3 toCam, float4 r0, float4 r1, float4 r2, floa
 	float2 bsl;
 	const float blast = abs(WP_Blast(wpXY, bsl)) * wpParams.x;
 	const float waves = abs(WP_HeightCoarse(wpXY)) * wpParams.x;
-	const float stir  = saturate((waves - 6.0) / 20.0) + saturate((blast - 4.0) / 16.0);  // units of water lifted
-	const float cover = wpFoam.x * (crest * (0.6 + steep) * 1.8 + wpFoam.z * 0.3 * (0.4 + steep)) + stir * 1.2;
+	const float stir  = saturate((waves - 6.0) / 20.0) + saturate((blast - 4.0) / 16.0);
+	const float cover = saturate(wpFoam.x * (crest * (0.6 + steep) * 1.6 + wpFoam.z * 0.6 * (0.5 + steep)) + stir);
 
-	// Pattern: cloudy patches made of bubbles; on rivers stretched into streaks with the current.
-	const float2 dir = float2(cos(wpSwell.w), sin(wpSwell.w));
-	const float2 q   = wpXY / max(wpFoam.y, 4.0);
-	const float2 qs  = float2(dot(q, dir) * 0.25 - t * wpFoam.w * 0.15, dot(q, float2(-dir.y, dir.x)));
-	const float2 qn  = lerp(q + dir * t * 0.02, qs, saturate(wpFoam.z));
-	const float  n   = WP_Fbm(qn * 0.35 + 3.1);
-	const float  tex = WP_FoamTexture(qn, t);
-	float foam = saturate((cover - (1.0 - n) * 0.9) * 2.5);  // thick in the middle of a patch, broken at its edges
-	foam *= saturate(tex * 1.4 - 0.05);
+	// Flow: along the current on rivers, a slow drift with the wind elsewhere; the pattern is
+	// stretched along it (a lot on rivers).
+	const float2 dir   = float2(cos(wpSwell.w), sin(wpSwell.w));
+	const float2 perp  = float2(-dir.y, dir.x);
+	const float2 q0    = wpXY / max(wpFoam.y, 4.0);
+	const float  along = lerp(0.7, 0.35, saturate(wpFoam.z));
+	const float2 q     = float2(dot(q0, dir) * along, dot(q0, perp));
+	const float  speed = lerp(0.08, 0.6, saturate(wpFoam.z)) * max(wpFoam.w, 0.2);   // pattern units per second
+	const float  period = 6.0;
+	const float  ph0 = frac(t / period), ph1 = frac(t / period + 0.5);
+	const float  wgt = abs(1.0 - 2.0 * ph0);                                             // 1 when copy 0 resets -> show copy 1
+	const float2 j0  = WP_Hash2(floor(t / period) + 0.37) * 7.0;                          // new random start each cycle
+	const float2 j1  = WP_Hash2(floor(t / period + 0.5) + 5.11) * 7.0;
+	const float  f0  = WP_FoamField(q - float2(speed * period * ph0, 0.0) + j0, t, cover);
+	const float  f1  = WP_FoamField(q - float2(speed * period * ph1, 0.0) + j1, t, cover);
+	float foam = lerp(f0, f1, wgt);
+	// Far away the detail is smaller than a pixel: blend to the average amount, no shimmer.
+	foam = lerp(saturate(cover * 0.8), foam, saturate(1.6 - length(fwidth(q)) * 2.5));
 
-	// Light: sunlit white plus the surrounding light (dim at night).
+	// Light: white lit by the sun plus surrounding light; thin foam is translucent and cooler.
 	const float4 n4   = float4(wpN, 1.0);
 	const float3 N    = normalize(float3(dot(r0, n4), dot(r1, n4), dot(r2, n4)));
 	const float3 sun  = sunCol.rgb * max(sunDir.w, 0.0);
 	const float  amb  = dot(color, float3(0.3, 0.59, 0.11));
-	const float3 foamCol = sun * (0.25 + 0.6 * saturate(dot(N, normalize(sunDir.xyz)))) + max(amb * 1.5, 0.02);
-	return lerp(color, foamCol * 0.9, saturate(foam) * 0.85 * saturate(wpFoam.x * 4.0 + stir));
+	const float3 lit  = sun * (0.25 + 0.6 * saturate(dot(N, normalize(sunDir.xyz)))) + max(amb * 1.5, 0.02);
+	const float  thick = smoothstep(0.15, 0.9, foam);
+	const float3 foamCol = lit * lerp(float3(0.78, 0.84, 0.88), float3(0.95, 0.95, 0.93), thick);
+	return lerp(color, foamCol, saturate(foam) * lerp(0.55, 0.9, thick));
 }
 
 // Tessellation factor for an edge between two camera-relative world positions:

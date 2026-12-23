@@ -115,7 +115,7 @@ namespace wp
 		float sunHighlight{ 0.5f };         // brightness of the sun's reflection
 		float surfaceRoughness{ 0.06f };    // 0.02 glassy calm water ... 0.15 choppy
 		float foamStrength{ 1.0f };         // multiplies every kind of water's foam
-		float foamScale{ 60.0f };           // size of the foam pattern (units)
+		float foamScale{ 90.0f };           // size of the foam patches (units)
 		float foamAmount{ 0.15f };          // foam when [WaterTypes] AutoDetect=0
 		float subsurfaceStrength{ 1.2f };
 		float subsurfaceColor[3]{ 0.22f, 0.42f, 0.22f };
