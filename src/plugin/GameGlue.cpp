@@ -319,12 +319,21 @@ namespace wp::game
 			const auto& cfg = Config::Get();
 			for (const auto& e : list) {
 				if (cfg.explosionSplash <= 0.0f || !std::isfinite(e.x) || !std::isfinite(e.z) || !std::isfinite(e.radius)) continue;
-				float waterZ = 0.0f;
-				if (!render::WaterHeightNear(Vec3{ e.x, e.y, e.z - 100.0f }, waterZ)) continue;
 				const float blast = std::clamp(e.radius, 100.0f, 5000.0f);
-				const float above = e.z - waterZ;  // explosions above the water still push it
 				const float reach = std::max(blast * 0.6f, 150.0f);
-				if (above > reach || above < -blast) continue;
+				// Nearest water surface the blast can affect: from `reach` below it (blast above
+				// the water) to `blast` above it (grenade that sank before going off).
+				float waterZ = 0.0f, bestD = 1e30f;
+				for (float h : render::DetectedWaterHeights()) {
+					const float ab = e.z - h;
+					if (ab > reach || ab < -blast) continue;
+					if (std::fabs(ab) < bestD) { bestD = std::fabs(ab); waterZ = h; }
+				}
+				if (bestD >= 1e29f) {
+					log::info("explosion at z {:.0f} (blast radius {:.0f}) ignored: no water surface within {:.0f} below / {:.0f} above it", e.z, blast, reach, blast);
+					continue;
+				}
+				const float above = e.z - waterZ;  // explosions above the water still push it
 				const float prox = 1.0f - std::clamp(std::fabs(above) / reach, 0.0f, 1.0f);
 				const float r = std::clamp(blast * 0.5f, 150.0f, 450.0f);
 				const float depth = std::clamp(r * 0.2f, 30.0f, 90.0f) * prox * cfg.explosionSplash;
