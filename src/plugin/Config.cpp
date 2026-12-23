@@ -116,6 +116,7 @@ namespace wp
 
 		waterTypeAuto = ReadB("WaterTypes", "AutoDetect", waterTypeAuto);
 		waterTypeWindEffect = ReadF("WaterTypes", "WindEffect", waterTypeWindEffect);
+		surfaceMoveLimit = ReadF("WaterTypes", "SurfaceMoveLimit", surfaceMoveLimit);
 		followWind = ReadB("WaterTypes", "FollowWind", followWind);
 		windDirectionOffset = ReadF("WaterTypes", "WindDirectionOffset", windDirectionOffset);
 		{

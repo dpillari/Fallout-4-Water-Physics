@@ -94,6 +94,7 @@ namespace wp
 		// [WaterTypes] waves picked per kind of water, scaled and turned by the weather's wind
 		bool  waterTypeAuto{ true };
 		float waterTypeWindEffect{ 1.0f };   // 0 = ignore the weather's wind strength
+		float surfaceMoveLimit{ 24.0f };     // how far big swell may move the water surface itself (units); the rest is lighting only
 		bool  followWind{ true };            // waves travel with the weather's wind direction
 		float windDirectionOffset{ 0.0f };   // degrees added to the game's wind direction
 		std::array<WaterLook, 6> waterClassLooks{ {

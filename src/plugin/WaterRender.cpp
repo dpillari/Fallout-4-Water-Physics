@@ -304,6 +304,7 @@ namespace wp::render
 				d.swellMix[0] = g_swFading ? g_swMix : 0.0f;
 				d.swellMix[1] = static_cast<float>(ax);
 				d.swellMix[2] = static_cast<float>(ay);
+				d.swellMix[3] = std::max(cfg.surfaceMoveLimit, 0.0f);
 			}
 			d.look[0] = cfg.glitterStrength;
 			d.look[1] = cfg.glitterSharpness;
