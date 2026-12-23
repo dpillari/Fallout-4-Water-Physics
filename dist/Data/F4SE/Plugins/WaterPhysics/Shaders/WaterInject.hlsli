@@ -10,6 +10,15 @@
 #ifndef WP_SRV2_REG
 #define WP_SRV2_REG t65
 #endif
+#ifndef WP_SRV3_REG
+#define WP_SRV3_REG t66   // lingering foam (coarse grid)
+#endif
+#ifndef WP_SRV4_REG
+#define WP_SRV4_REG t67   // foam texture (Foam.bin)
+#endif
+#ifndef WP_SAMP_REG
+#define WP_SAMP_REG s15
+#endif
 #ifndef WP_CB_REG
 #define WP_CB_REG b11   // b12 = game per-frame, b13 = Community Shaders shared data
 #endif
@@ -46,7 +55,9 @@ cbuffer WaterPhysicsCB : register(WP_CB_REG)
 	float4 wpSwellPhA[2]; // per-wave phase (radians) of the current pattern, from the plugin (8 waves)
 	float4 wpSwellPhB[2]; // per-wave phase of the incoming pattern
 	float4 wpSwellMix;    // x: cross-fade 0 (current) .. 1 (incoming), yz: anchor world XY the phases are relative to, w: how far the swell may move the surface (units)
-	float4 wpFoam;        // x: foam amount (kind of water x wind x strength), y: pattern size (units), z: river streaks 0..1, w: flow speed
+	float4 wpFoam;        // x: foam amount (kind of water x wind x strength), y: foam texture tile size (units), z: river streaks 0..1, w: flow speed
+	float4 wpFoam2;       // x: lingering foam strength (0 = none), y: foam texture loaded, z: shore strip width (water depth, units), w: shore strip strength
+	float4 wpWaves2;      // x: wave groups strength, y: group size (units), z: crest bend (units), -
 };
 
 // Per-pixel values handed from the normal hook to the end-of-shader effects.
@@ -56,12 +67,23 @@ static bool   wpHaveN = false;
 static float3 wpV     = float3(0, 0, 1);  // world-space direction from the water towards the camera
 static float  wpSceneDist = 0.0;          // camera -> scene behind the water (captured from the game)
 static bool   wpHaveDepth = false;
+static float  wpSurfDist  = 0.0;          // camera -> this water pixel (set by WP_DepthColor)
+
+// Small smooth noise for the swell (wave groups, bent crests). Low frequency only.
+float WP_GHash(float2 c) { return frac(sin(dot(c, float2(127.1, 311.7))) * 43758.5453); }
+float WP_GNoise(float2 p)
+{
+	const float2 i = floor(p), f = frac(p);
+	const float2 u = f * f * (3.0 - 2.0 * f);
+	return lerp(lerp(WP_GHash(i), WP_GHash(i + float2(1, 0)), u.x), lerp(WP_GHash(i + float2(0, 1)), WP_GHash(i + float2(1, 1)), u.x), u.y);
+}
 
 // Depth colour: tint by how much water the view ray passes through. Clear/greenish
 // where thin (shallows, shore), deep blue where thick. Multiplicative, so the game's
 // lighting, reflections and fog stay intact.
 float3 WP_DepthColor(float3 color, float surfaceDist)
 {
+	wpSurfDist = surfaceDist;
 	if (!wpHaveDepth || wpDepth.x <= 0.0 || wpParams.w <= 0.0) return color;
 	const float thick = max(wpSceneDist - surfaceDist, 0.0);
 	const float d     = 1.0 - exp(-thick / max(wpDepth.y, 1.0));
@@ -78,6 +100,7 @@ float3 WP_DepthColor(float3 color, float surfaceDist)
 // precision, so changing speed or settings never makes the pattern race, and large world
 // coordinates don't cost precision.
 static float wpCrestOut = 0.0;  // set by WP_SwellSet: how close to a breaking crest this point is (0..1)
+static float wpTrailOut = 0.0;  // set by WP_SwellSet: foam left behind crests that just broke (0..1)
 
 float WP_SwellSet(float2 p, float4 sw, float4 sw2, float4 ph0, float4 ph1, out float2 slope)
 {
@@ -85,7 +108,16 @@ float WP_SwellSet(float2 p, float4 sw, float4 sw2, float4 ph0, float4 ph1, out f
 	float crest = 0.0;
 	const float sharp = max(sw2.y, 1.0);
 	const float off[8] = { ph0.x, ph0.y, ph0.z, ph0.w, ph1.x, ph1.y, ph1.z, ph1.w };
-	const float2 q = p - wpSwellMix.yz;
+	// Bent crests (fixed in the world, so the plugin's phases stay exact) and wave groups:
+	// the swell comes in sets, bigger in some areas than others, like a real sea.
+	float2 q = p - wpSwellMix.yz;
+	if (wpWaves2.z > 0.0) {
+		const float2 wq = p / 1700.0;
+		q += (float2(WP_GNoise(wq + 3.1), WP_GNoise(wq + 17.7)) - 0.5) * 2.0 * wpWaves2.z;
+	}
+	const float grp  = smoothstep(0.2, 0.75, WP_GNoise(p / max(wpWaves2.y, 100.0) + 41.3));
+	const float gamp = lerp(1.0, 0.4 + 1.0 * grp, saturate(wpWaves2.x));
+	float trail = 0.0;
 	float h = 0, norm = 0;
 	[unroll] for (int i = 0; i < 8; ++i) {
 		const float f    = i / 7.0;
@@ -102,9 +134,15 @@ float WP_SwellSet(float2 p, float4 sw, float4 sw2, float4 ph0, float4 ph1, out f
 		slope += amp * 2.0 * dsh * d;
 		norm  += amp;
 		crest += amp * smoothstep(0.82, 0.98, s01);              // the top of each wave
+		// Foam left behind a crest: waves travel toward lower phase, so the crest passed
+		// a point (pi/2 - ph) / 2pi of a period ago. Only waves steep enough to break.
+		const float age   = frac((1.5707963 - ph) / 6.2831853);
+		const float steep = amp * k * sw.x * gamp / 4.0;            // ~ wave height x wavenumber
+		trail += amp * exp(-age * 4.0) * smoothstep(0.015, 0.07, steep);
 	}
-	wpCrestOut = crest / max(norm, 1e-4);
-	const float s = sw.x / max(norm, 1e-4);
+	wpCrestOut = crest / max(norm, 1e-4) * grp;
+	wpTrailOut = trail / max(norm, 1e-4) * grp * grp;
+	const float s = sw.x * gamp / max(norm, 1e-4);
 	slope *= s;
 	return h * s;
 }
@@ -117,12 +155,13 @@ float WP_Swell(float2 p, out float2 slope)
 	if (wpSwell.x <= 0.0 || wpParams.w <= 0.0) return 0.0;
 	float2 sA;
 	const float hA = WP_SwellSet(p, wpSwell, wpSwell2, wpSwellPhA[0], wpSwellPhA[1], sA);
-	const float cA = wpCrestOut;
+	const float cA = wpCrestOut, tA = wpTrailOut;
 	const float b  = saturate(wpSwellMix.x);
 	if (b <= 0.001) { slope = sA; return hA; }
 	float2 sB;
 	const float hB = WP_SwellSet(p, wpSwellB, wpSwellB2, wpSwellPhB[0], wpSwellPhB[1], sB);
 	wpCrestOut = lerp(cA, wpCrestOut, b);
+	wpTrailOut = lerp(tA, wpTrailOut, b);
 	const float g  = rsqrt(max((1.0 - b) * (1.0 - b) + b * b, 0.25));  // keep the height while two patterns mix
 	slope = lerp(sA, sB, b) * g;
 	return lerp(hA, hB, b) * g;
@@ -131,6 +170,9 @@ float WP_Swell(float2 p, out float2 slope)
 
 Texture2D<float> wpHeight  : register(WP_SRV_REG);
 Texture2D<float> wpHeight2 : register(WP_SRV2_REG);
+Texture2D<float>  wpFoamField : register(WP_SRV3_REG);
+Texture2D<float2> wpFoamTex   : register(WP_SRV4_REG);
+SamplerState      wpFoamSamp  : register(WP_SAMP_REG);
 
 // Bilinear sample of a height grid with a fade to 0 over the last 16 cells.
 float WP_SampleGrid(Texture2D<float> tex, float4 grid, float2 worldXY)
@@ -211,6 +253,10 @@ float WP_Blast(float2 p, out float2 slope)
 // coarse waves plus (optionally) the fine ripples, now that the mesh is dense enough.
 float WP_Height(float2 worldXY)
 {
+	// SurfaceMoveLimit = 0 (default): the surface stays exactly where the game puts it. Any
+	// lift or drop makes overlapping/adjacent water meshes disagree (box outlines, flat holes
+	// in troughs and craters); the waves then live in the lighting, reflections and foam.
+	if (wpSwellMix.w <= 0.0) return 0.0;
 	float2 swellSlope;
 	const float swell = WP_Swell(worldXY, swellSlope);
 	float2 blastSlope;
@@ -497,51 +543,81 @@ float WP_FoamField(float2 p, float t, float cover)
 	return saturate(max(max(s, vein), halo));
 }
 
+// ---- Foam ---------------------------------------------------------------------------
+// Coverage (how much foam, 0..1) comes from: foam left behind breaking swell crests,
+// explosion/landing rings, the lingering foam the plugin simulates (churned water, craters,
+// rings; it dies away unevenly), river streaks and a strip where water meets shores, rocks
+// and legs. Coverage then erodes the foam texture: the texture stores how long foam lasts
+// at each spot, so thick coverage is solid white, thinner coverage tears into lace, veins
+// and finally specks, the way real foam dies. Fine texture for weak/old foam, coarser for
+// fresh foam. Two flowing copies cross-fade so it drifts with the current forever.
+float2 WP_FoamTexAt(float2 uv)
+{
+	const float2 a = wpFoamTex.Sample(wpFoamSamp, uv);
+	const float2 uvB = float2(uv.x * 0.825 - uv.y * 0.565, uv.x * 0.565 + uv.y * 0.825) * 0.43 + float2(0.31, 0.77);
+	const float2 b = wpFoamTex.Sample(wpFoamSamp, uvB);
+	return float2(a.x, b.x);  // fine, coarse survival values
+}
+
 float3 WP_Foam(float3 color, float3 toCam, float4 r0, float4 r1, float4 r2, float4 sunDir, float4 sunCol)
 {
 	if (!wpHaveN || wpParams.w <= 0.0) return color;
 	const float t = wpParams.z;
 
-	// Where: the crests of the big swell waves (kind of water x wind), the moving water of the
-	// wave layer (wakes, bodies landing, explosion craters), explosion/landing rings, rivers.
 	float2 sl;
 	WP_Swell(wpXY, sl);
-	const float crest = wpCrestOut;
-	const float steep = saturate(length(sl) * 2.0);
+	const float crest = wpCrestOut, trail = wpTrailOut;
 	float2 bsl;
 	const float blast = abs(WP_Blast(wpXY, bsl)) * wpParams.x;
-	const float waves = abs(WP_HeightCoarse(wpXY)) * wpParams.x;
-	const float stir  = saturate((waves - 6.0) / 20.0) + saturate((blast - 4.0) / 16.0);
-	const float cover = saturate(wpFoam.x * (crest * (0.6 + steep) * 1.6 + wpFoam.z * 0.6 * (0.5 + steep)) + stir);
+	const float field = wpFoam2.x > 0.0 ? WP_SampleGrid(wpFoamField, wpGrid2, wpXY) * wpFoam2.x : 0.0;
 
-	// Flow: along the current on rivers, a slow drift with the wind elsewhere; the pattern is
-	// stretched along it (a lot on rivers).
-	const float2 dir   = float2(cos(wpSwell.w), sin(wpSwell.w));
-	const float2 perp  = float2(-dir.y, dir.x);
-	const float2 q0    = wpXY / max(wpFoam.y, 4.0);
-	const float  along = lerp(0.7, 0.35, saturate(wpFoam.z));
-	const float2 q     = float2(dot(q0, dir) * along, dot(q0, perp));
-	const float  speed = lerp(0.08, 0.6, saturate(wpFoam.z)) * max(wpFoam.w, 0.2);   // pattern units per second
-	const float  period = 6.0;
-	const float  ph0 = frac(t / period), ph1 = frac(t / period + 0.5);
-	const float  wgt = abs(1.0 - 2.0 * ph0);                                             // 1 when copy 0 resets -> show copy 1
-	const float2 j0  = WP_Hash2(floor(t / period) + 0.37) * 7.0;                          // new random start each cycle
-	const float2 j1  = WP_Hash2(floor(t / period + 0.5) + 5.11) * 7.0;
-	const float  f0  = WP_FoamField(q - float2(speed * period * ph0, 0.0) + j0, t, cover);
-	const float  f1  = WP_FoamField(q - float2(speed * period * ph1, 0.0) + j1, t, cover);
-	float foam = lerp(f0, f1, wgt);
-	// Far away the detail is smaller than a pixel: blend to the average amount, no shimmer.
-	foam = lerp(saturate(cover * 0.8), foam, saturate(1.6 - length(fwidth(q)) * 2.5));
+	// Shore / contact strip: shallow water along the view ray, turned into vertical depth.
+	float shore = 0.0;
+	if (wpFoam2.w > 0.0 && wpHaveDepth && wpSurfDist > 0.0) {
+		const float depthV = max(wpSceneDist - wpSurfDist, 0.0) * abs(wpV.z);
+		const float wob    = WP_GNoise(wpXY / 60.0 + t * 0.05);
+		const float width  = wpFoam2.z * (0.6 + 0.25 * sin(t * 0.5 + wob * 6.0) + 0.6 * wob);
+		shore = (1.0 - smoothstep(width * 0.5, width, depthV)) * smoothstep(0.0, width * 0.08, depthV) * wpFoam2.w;
+		shore *= saturate(1.0 - wpSurfDist / 6000.0);
+	}
 
-	// Light: white lit by the sun plus surrounding light; thin foam is translucent and cooler.
-	const float4 n4   = float4(wpN, 1.0);
-	const float3 N    = normalize(float3(dot(r0, n4), dot(r1, n4), dot(r2, n4)));
-	const float3 sun  = sunCol.rgb * max(sunDir.w, 0.0);
-	const float  amb  = dot(color, float3(0.3, 0.59, 0.11));
-	const float3 lit  = sun * (0.25 + 0.6 * saturate(dot(N, normalize(sunDir.xyz)))) + max(amb * 1.5, 0.02);
-	const float  thick = smoothstep(0.15, 0.9, foam);
-	const float3 foamCol = lit * lerp(float3(0.78, 0.84, 0.88), float3(0.95, 0.95, 0.93), thick);
-	return lerp(color, foamCol, saturate(foam) * lerp(0.55, 0.9, thick));
+	const float river = wpFoam.z * 0.5 * smoothstep(0.3, 0.8, WP_GNoise(wpXY / 400.0 + float2(t * 0.02, 0)));
+	const float swellFoam = wpFoam.x * saturate(crest * 0.8 + trail * 1.5);
+	const float ring = saturate((blast - 3.0) / 14.0);
+	float cover = saturate(max(max(swellFoam, field), ring) + river + shore);
+	if (cover <= 0.003) return color;
+
+	float foam, detail = 0.85;
+	if (wpFoam2.y > 0.0) {
+		// Flow: along the current on rivers, a slow drift with the wind elsewhere.
+		const float2 dir   = float2(cos(wpSwell.w), sin(wpSwell.w));
+		const float2 uv0   = wpXY / max(wpFoam.y, 20.0);
+		const float  speed = lerp(0.015, 0.12, saturate(wpFoam.z)) * max(wpFoam.w, 0.2);  // tiles per second
+		const float  period = 8.0;
+		const float  ph0 = frac(t / period), ph1 = frac(t / period + 0.5);
+		const float  wgt = abs(1.0 - 2.0 * ph0);
+		const float2 j0 = float2(WP_GHash(floor(t / period) + 0.37), WP_GHash(floor(t / period) + 9.1));
+		const float2 j1 = float2(WP_GHash(floor(t / period + 0.5) + 5.11), WP_GHash(floor(t / period + 0.5) + 2.3));
+		const float2 w  = sl * 0.15;  // waves squash and drag the foam a little
+		const float2 A  = WP_FoamTexAt(uv0 - dir * speed * period * ph0 + j0 + w);
+		const float2 B  = WP_FoamTexAt(uv0 - dir * speed * period * ph1 + j1 + w);
+		const float2 sv = lerp(A, B, wgt);
+		const float  S  = lerp(0.75 * sv.x + 0.25 * sv.y, 0.35 * sv.x + 0.65 * sv.y, cover);
+		const float  th = 1.0 - cover;
+		foam   = smoothstep(th - 0.03, th + 0.09, S);
+		detail = 0.72 + 0.28 * smoothstep(th, th + 0.35, S);  // thicker = brighter, edges thin and grey
+	} else {
+		foam = WP_FoamField(wpXY / 90.0, t, cover);
+	}
+
+	// Light: foam is a rough white surface lit by sun and sky; thin foam lets water through.
+	const float4 n4  = float4(wpN, 1.0);
+	const float3 N   = normalize(float3(dot(r0, n4), dot(r1, n4), dot(r2, n4)));
+	const float3 sun = sunCol.rgb * max(sunDir.w, 0.0);
+	const float  amb = dot(color, float3(0.3, 0.59, 0.11));
+	const float3 lit = sun * (0.3 + 0.55 * saturate(dot(N, normalize(sunDir.xyz)) * 0.7 + 0.3)) + max(amb * 1.4, 0.02);
+	const float3 foamCol = lit * detail * lerp(float3(0.80, 0.86, 0.88), float3(0.95, 0.95, 0.93), detail);
+	return lerp(color, foamCol, foam * lerp(0.6, 0.92, saturate((detail - 0.72) / 0.28)));
 }
 
 // Tessellation factor for an edge between two camera-relative world positions:

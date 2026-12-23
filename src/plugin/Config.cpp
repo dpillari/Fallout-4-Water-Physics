@@ -164,6 +164,14 @@ namespace wp
 		surfaceRoughness = ReadF("Look", "SurfaceRoughness", surfaceRoughness);
 		foamStrength = ReadF("Look", "FoamStrength", foamStrength);
 		foamScale = ReadF("Look", "FoamScale", foamScale);
+		foamLifetime = ReadF("Look", "FoamLifetime", foamLifetime);
+		foamTurbulence = ReadF("Look", "FoamTurbulence", foamTurbulence);
+		foamImpacts = ReadF("Look", "FoamImpacts", foamImpacts);
+		shoreFoam = ReadF("Look", "ShoreFoam", shoreFoam);
+		shoreFoamWidth = ReadF("Look", "ShoreFoamWidth", shoreFoamWidth);
+		waveGroups = ReadF("WaterTypes", "WaveGroups", waveGroups);
+		waveGroupSize = ReadF("WaterTypes", "WaveGroupSize", waveGroupSize);
+		crestWarp = ReadF("WaterTypes", "CrestWarp", crestWarp);
 		foamAmount = ReadF("Look", "FoamAmount", foamAmount);
 		subsurfaceStrength = ReadF("Look", "SubsurfaceStrength", subsurfaceStrength);
 		{

@@ -11,6 +11,8 @@
 #include <wrl/client.h>
 
 #include <algorithm>
+#include <cstring>
+#include <fstream>
 #include <atomic>
 #include <cmath>
 #include <chrono>
@@ -63,6 +65,8 @@ namespace wp::render
 			float swellPhB[8];     // per-wave phases of the incoming pattern
 			float swellMix[4];     // cross-fade 0..1, anchor x, anchor y, -
 			float foam[4];         // amount, pattern size, river streaks, flow speed
+			float foam2[4];        // lingering foam strength, foam texture loaded (0/1), shore strip width, shore strip strength
+			float waves2[4];       // wave groups strength, group size, crest bend (units), -
 		};
 
 		// ---- Swell patterns -------------------------------------------------------------
@@ -179,6 +183,11 @@ namespace wp::render
 
 		ComPtr<ID3D11Texture2D>          g_tex2;  // coarse layer
 		ComPtr<ID3D11ShaderResourceView> g_srv2;
+		ComPtr<ID3D11Texture2D>          g_tex3;  // lingering foam (coarse grid)
+		ComPtr<ID3D11ShaderResourceView> g_srv3;
+		ComPtr<ID3D11ShaderResourceView> g_foamTexSRV;  // Foam.bin
+		ComPtr<ID3D11SamplerState>       g_foamSamp;
+		constexpr UINT                   kFoamSampler = 15;
 
 		std::unique_ptr<WaterSim>       g_sim;
 		std::unique_ptr<WaterSim>       g_sim2;  // coarse layer (geometry)
@@ -215,11 +224,17 @@ namespace wp::render
 			const auto& cfg = Config::Get();
 			const auto  srv = std::format("t{}", cfg.srvSlot);
 			const auto  srv2 = std::format("t{}", cfg.srvSlot + 1);
+			const auto  srv3 = std::format("t{}", cfg.srvSlot + 2);
+			const auto  srv4 = std::format("t{}", cfg.srvSlot + 3);
+			const auto  smp = std::format("s{}", kFoamSampler);
 			const auto  cb = std::format("b{}", cfg.cbSlot);
 			const auto  topo = std::format("\"{}\"", cfg.tessTopology);
 			const D3D_SHADER_MACRO defines[] = {
 				{ "WP_SRV_REG", srv.c_str() },
 				{ "WP_SRV2_REG", srv2.c_str() },
+				{ "WP_SRV3_REG", srv3.c_str() },
+				{ "WP_SRV4_REG", srv4.c_str() },
+				{ "WP_SAMP_REG", smp.c_str() },
 				{ "WP_CB_REG", cb.c_str() },
 				{ "WP_TESS_TOPOLOGY", topo.c_str() },
 				{ nullptr, nullptr }
@@ -274,6 +289,13 @@ namespace wp::render
 			d.foam[1] = cfg.foamScale;
 			d.foam[2] = std::clamp(wl.streak, 0.0f, 1.0f);
 			d.foam[3] = wl.speed;
+			d.foam2[0] = g_srv3 ? std::max(cfg.foamStrength, 0.0f) : 0.0f;
+			d.foam2[1] = g_foamTexSRV ? 1.0f : 0.0f;
+			d.foam2[2] = std::max(cfg.shoreFoamWidth, 0.0f);
+			d.foam2[3] = std::max(cfg.shoreFoam * cfg.foamStrength, 0.0f);
+			d.waves2[0] = std::clamp(cfg.waveGroups, 0.0f, 1.0f);
+			d.waves2[1] = std::max(cfg.waveGroupSize, 100.0f);
+			d.waves2[2] = std::max(cfg.crestWarp, 0.0f);
 			{
 				SwellShape target;
 				target.shortest = wl.shortest;
@@ -409,17 +431,78 @@ namespace wp::render
 			}
 		}
 
-		void UploadHeights(ID3D11DeviceContext* a_ctx, const WaterSim& a_sim, ID3D11Texture2D* a_tex)
+		void UploadHeights(ID3D11DeviceContext* a_ctx, const WaterSim& a_sim, ID3D11Texture2D* a_tex, bool a_foam = false)
 		{
 			if (!a_tex) return;
 			const int                n = a_sim.Settings().gridSize;
+			const float*             src = a_foam ? a_sim.FoamData() : a_sim.HeightData();
+			if (!src) return;
 			D3D11_MAPPED_SUBRESOURCE m{};
 			if (FAILED(a_ctx->Map(a_tex, 0, D3D11_MAP_WRITE_DISCARD, 0, &m))) return;
-			const float* src = a_sim.HeightData();
 			for (int y = 0; y < n; ++y) {
 				memcpy(static_cast<std::uint8_t*>(m.pData) + static_cast<std::size_t>(y) * m.RowPitch, src + static_cast<std::size_t>(y) * n, n * sizeof(float));
 			}
 			a_ctx->Unmap(a_tex, 0);
+		}
+
+		// Foam.bin: tileable foam texture made by tools/make_foam_texture.py (R = how long foam
+		// survives at that spot, G = bubble brightness), with its whole mip chain.
+		void LoadFoamTexture()
+		{
+			const auto    path = log::BaseDir() / "Foam.bin";
+			std::ifstream f(path, std::ios::binary);
+			if (!f) {
+				log::warn("foam texture {} not found; foam uses the simple pattern", path.string());
+				return;
+			}
+			char          magic[4]{};
+			std::uint32_t size = 0, mipCount = 0;
+			f.read(magic, 4);
+			f.read(reinterpret_cast<char*>(&size), 4);
+			f.read(reinterpret_cast<char*>(&mipCount), 4);
+			if (!f || std::memcmp(magic, "WPFM", 4) != 0 || size < 4 || size > 4096 || mipCount < 1 || mipCount > 13) {
+				log::warn("foam texture {} is not valid", path.string());
+				return;
+			}
+			std::vector<std::vector<std::uint8_t>> levels;
+			std::vector<D3D11_SUBRESOURCE_DATA>    init;
+			std::uint32_t                          s = size;
+			for (std::uint32_t m = 0; m < mipCount; ++m, s = std::max<std::uint32_t>(1u, s / 2)) {
+				levels.emplace_back(static_cast<std::size_t>(s) * s * 2);
+				f.read(reinterpret_cast<char*>(levels.back().data()), static_cast<std::streamsize>(levels.back().size()));
+				if (!f) {
+					log::warn("foam texture {} is truncated", path.string());
+					return;
+				}
+				init.push_back({ levels.back().data(), s * 2, 0 });
+			}
+			for (std::uint32_t m = 0; m < mipCount; ++m) init[m].pSysMem = levels[m].data();  // vector may have moved
+			D3D11_TEXTURE2D_DESC td{};
+			td.Width = td.Height = size;
+			td.MipLevels = mipCount;
+			td.ArraySize = 1;
+			td.Format = DXGI_FORMAT_R8G8_UNORM;
+			td.SampleDesc.Count = 1;
+			td.Usage = D3D11_USAGE_IMMUTABLE;
+			td.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+			ComPtr<ID3D11Texture2D> tex;
+			if (FAILED(g_dev->CreateTexture2D(&td, init.data(), &tex)) || FAILED(g_dev->CreateShaderResourceView(tex.Get(), nullptr, &g_foamTexSRV))) {
+				log::warn("could not create the foam texture");
+				g_foamTexSRV.Reset();
+				return;
+			}
+			D3D11_SAMPLER_DESC sd{};
+			sd.Filter = D3D11_FILTER_ANISOTROPIC;
+			sd.AddressU = sd.AddressV = sd.AddressW = D3D11_TEXTURE_ADDRESS_WRAP;
+			sd.MaxAnisotropy = 8;
+			sd.ComparisonFunc = D3D11_COMPARISON_NEVER;
+			sd.MaxLOD = D3D11_FLOAT32_MAX;
+			if (FAILED(g_dev->CreateSamplerState(&sd, &g_foamSamp))) {
+				log::warn("could not create the foam sampler");
+				g_foamTexSRV.Reset();
+				return;
+			}
+			log::info("foam texture loaded: {}x{}, {} mips", size, size, mipCount);
 		}
 
 		bool CreateHeightTexture(int a_n, ComPtr<ID3D11Texture2D>& a_tex, ComPtr<ID3D11ShaderResourceView>& a_srv)
@@ -595,6 +678,8 @@ namespace wp::render
 			for (const auto& i : game::DrainImpulses()) {
 				if (i.radius > 0.0f) g_sim->AddImpulse(i.x, i.y, i.radius, i.strength);
 				if (i.craterRadius > 0.0f && g_sim2) g_sim2->AddCrater(i.x, i.y, i.craterRadius, i.craterDepth);
+				if (i.craterRadius > 0.0f && g_sim2 && cfg.foamImpacts > 0.0f)  // churned water at the impact
+					g_sim2->AddFoam(i.x, i.y, i.craterRadius * 1.1f, std::min(1.3f, 0.35f + i.ringHeight / 40.0f) * cfg.foamImpacts);
 				if (i.ringHeight > 0.0f) {
 					if (g_blasts.size() >= 8) g_blasts.erase(g_blasts.begin());
 					g_blasts.push_back({ i.x, i.y, static_cast<float>(g_time), i.ringHeight });
@@ -602,7 +687,24 @@ namespace wp::render
 			}
 
 			g_sim->Step();
-			if (g_sim2) g_sim2->Step();
+			if (g_sim2) {
+				g_sim2->Step();
+				// Lingering foam: explosion rings leave a foamy band behind their front,
+				// churning water adds foam, everything dies away over FoamLifetime.
+				const float sps = std::max(1.0f, cfg.stepsPerSecond);
+				if (cfg.foamImpacts > 0.0f) {
+					const float lam = std::max(cfg.explosionWavelength, 50.0f);
+					for (const auto& b : g_blasts) {
+						const float t = static_cast<float>(g_time) - b.start;
+						if (t <= 0.0f) continue;
+						const float fade = std::exp(-t / std::max(cfg.explosionWaveFade, 0.1f));
+						const float amt = std::min(b.height / 30.0f, 1.5f) * fade * cfg.foamImpacts * 2.5f / sps;
+						if (amt > 0.0005f) g_sim2->AddFoamRing(b.x, b.y, std::max(cfg.explosionWaveSpeed * t - lam, 0.0f), lam * 0.45f, amt);
+					}
+				}
+				const float decay = std::exp(-0.693147f / (std::max(cfg.foamLifetime, 0.2f) * sps));
+				g_sim2->FoamStep(decay, 0.25f * std::max(cfg.foamTurbulence, 0.0f), 0.35f, 0.04f);
+			}
 		}
 	}
 
@@ -731,6 +833,8 @@ namespace wp::render
 			if (!CreateHeightTexture(g_sim2->Settings().gridSize, g_tex2, g_srv2)) {
 				log::error("failed to create coarse height texture; coarse waves off");
 				g_sim2.reset();
+			} else if (!CreateHeightTexture(g_sim2->Settings().gridSize, g_tex3, g_srv3)) {
+				log::warn("failed to create foam texture; lingering foam off");
 			}
 		}
 
@@ -742,6 +846,7 @@ namespace wp::render
 		if (FAILED(g_dev->CreateBuffer(&bd, nullptr, &g_cb))) log::error("failed to create constant buffer");
 
 		CreatePlaneStaging();
+		LoadFoamTexture();
 		{
 			D3D11_BUFFER_DESC sb{};
 			sb.ByteWidth = 256;
@@ -783,6 +888,7 @@ namespace wp::render
 			}
 			UploadHeights(a_ctx, *g_sim, g_tex.Get());
 			if (g_sim2) UploadHeights(a_ctx, *g_sim2, g_tex2.Get());
+			if (g_sim2 && g_tex3) UploadHeights(a_ctx, *g_sim2, g_tex3.Get(), true);
 			UploadCB(a_ctx);
 		}
 	}
@@ -868,15 +974,20 @@ namespace wp::render
 		const UINT  b = static_cast<UINT>(cfg.cbSlot);
 
 		// Save whatever the game had in our slots so later draws are untouched.
-		a_ctx->VSGetShaderResources(t, 2, a_r.vsSRV);
-		a_ctx->PSGetShaderResources(t, 2, a_r.psSRV);
+		a_ctx->VSGetShaderResources(t, 4, a_r.vsSRV);
+		a_ctx->PSGetShaderResources(t, 4, a_r.psSRV);
+		a_ctx->PSGetSamplers(kFoamSampler, 1, &a_r.psSamp);
 		a_ctx->VSGetConstantBuffers(b, 1, &a_r.vsCB);
 		a_ctx->PSGetConstantBuffers(b, 1, &a_r.psCB);
 
-		ID3D11ShaderResourceView* srvs[2] = { g_srv.Get(), g_srv2.Get() };
+		ID3D11ShaderResourceView* srvs[4] = { g_srv.Get(), g_srv2.Get(), g_srv3.Get(), g_foamTexSRV.Get() };
 		ID3D11Buffer*             cb = g_cb.Get();
-		a_ctx->VSSetShaderResources(t, 2, srvs);
-		a_ctx->PSSetShaderResources(t, 2, srvs);
+		a_ctx->VSSetShaderResources(t, 4, srvs);
+		a_ctx->PSSetShaderResources(t, 4, srvs);
+		if (g_foamSamp) {
+			ID3D11SamplerState* smp = g_foamSamp.Get();
+			a_ctx->PSSetSamplers(kFoamSampler, 1, &smp);
+		}
 		a_ctx->VSSetConstantBuffers(b, 1, &cb);
 		a_ctx->PSSetConstantBuffers(b, 1, &cb);
 
@@ -893,10 +1004,10 @@ namespace wp::render
 			a_ctx->DSGetShader(&a_r.ds, nullptr, nullptr);
 			a_ctx->HSGetConstantBuffers(0, 14, a_r.hsCB);
 			a_ctx->DSGetConstantBuffers(0, 14, a_r.dsCB);
-			a_ctx->DSGetShaderResources(t, 2, a_r.dsSRV);
+			a_ctx->DSGetShaderResources(t, 4, a_r.dsSRV);
 			a_ctx->GSGetShader(&a_r.gs, nullptr, nullptr);
 			a_ctx->GSGetConstantBuffers(0, 14, a_r.gsCB);
-			a_ctx->GSGetShaderResources(t, 2, a_r.gsSRV);
+			a_ctx->GSGetShaderResources(t, 4, a_r.gsSRV);
 			const bool useGS = cfg.gsSubdiv > 1 && tessIt->second.gs && tessIt->second.dsGS;
 
 			// HS/DS see the same constant buffers the game gave the VS (+ ours).
@@ -907,8 +1018,8 @@ namespace wp::render
 			a_ctx->GSSetConstantBuffers(0, 14, vsCBs);
 			for (auto* c : vsCBs)
 				if (c) c->Release();
-			a_ctx->DSSetShaderResources(t, 2, srvs);
-			a_ctx->GSSetShaderResources(t, 2, srvs);
+			a_ctx->DSSetShaderResources(t, 4, srvs);
+			a_ctx->GSSetShaderResources(t, 4, srvs);
 
 			a_r.origVS = a_vsPtr;
 			a_r.swappedVS = true;
@@ -938,8 +1049,11 @@ namespace wp::render
 		const UINT  b = static_cast<UINT>(cfg.cbSlot);
 		auto        release = [](IUnknown* p) { if (p) p->Release(); };
 
-		a_ctx->VSSetShaderResources(t, 2, a_r.vsSRV);
-		a_ctx->PSSetShaderResources(t, 2, a_r.psSRV);
+		a_ctx->VSSetShaderResources(t, 4, a_r.vsSRV);
+		a_ctx->PSSetShaderResources(t, 4, a_r.psSRV);
+		a_ctx->PSSetSamplers(kFoamSampler, 1, &a_r.psSamp);
+		release(a_r.psSamp);
+		a_r.psSamp = nullptr;
 		a_ctx->VSSetConstantBuffers(b, 1, &a_r.vsCB);
 		a_ctx->PSSetConstantBuffers(b, 1, &a_r.psCB);
 		for (auto* p : a_r.vsSRV) release(p);
@@ -953,10 +1067,10 @@ namespace wp::render
 			a_ctx->DSSetShader(a_r.ds, nullptr, 0);
 			a_ctx->HSSetConstantBuffers(0, 14, a_r.hsCB);
 			a_ctx->DSSetConstantBuffers(0, 14, a_r.dsCB);
-			a_ctx->DSSetShaderResources(t, 2, a_r.dsSRV);
+			a_ctx->DSSetShaderResources(t, 4, a_r.dsSRV);
 			a_ctx->GSSetShader(a_r.gs, nullptr, 0);
 			a_ctx->GSSetConstantBuffers(0, 14, a_r.gsCB);
-			a_ctx->GSSetShaderResources(t, 2, a_r.gsSRV);
+			a_ctx->GSSetShaderResources(t, 4, a_r.gsSRV);
 			release(a_r.gs);
 			for (auto* p : a_r.gsCB) release(p);
 			for (auto* p : a_r.gsSRV) release(p);

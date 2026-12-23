@@ -67,6 +67,16 @@ namespace wp
 		// a_radius = crater radius (centre to rim crest), a_depth = centre depth (units).
 		void AddCrater(float a_worldX, float a_worldY, float a_radius, float a_depth);
 
+		// ---- Foam: a second layer that lingers. Turbulent water (fast-moving surface),
+		// craters, landings and explosion rings deposit foam; it spreads a little and
+		// dies away over time. Values 0..~1.5 (coverage). Scrolls with the grid.
+		// a_decay: per-step multiplier; a_gain/a_threshold: turbulence source from the
+		// surface speed (units per step); a_spread: per-step diffusion 0..0.25.
+		void  FoamStep(float a_decay, float a_gain, float a_threshold, float a_spread);
+		void  AddFoam(float a_worldX, float a_worldY, float a_radius, float a_amount);
+		void  AddFoamRing(float a_worldX, float a_worldY, float a_radius, float a_width, float a_amount);
+		const float* FoamData() const { return _f.data(); }
+
 		// Bilinear height offset at a world position (0 outside the grid).
 		float SampleHeight(float a_worldX, float a_worldY) const;
 
@@ -91,7 +101,7 @@ namespace wp
 		std::vector<float> _disp;  // displacement scratch for blurring
 
 		SimSettings        _s;
-		std::vector<float> _h, _v, _scratch;
+		std::vector<float> _h, _v, _scratch, _f, _f2;
 		std::vector<float> _sponge;  // per-cell damping multiplier
 		float              _originX{ 0 }, _originY{ 0 };
 		bool               _placed{ false };

@@ -94,7 +94,7 @@ namespace wp
 		// [WaterTypes] waves picked per kind of water, scaled and turned by the weather's wind
 		bool  waterTypeAuto{ true };
 		float waterTypeWindEffect{ 1.0f };   // 0 = ignore the weather's wind strength
-		float surfaceMoveLimit{ 24.0f };     // how far big swell may move the water surface itself (units); the rest is lighting only
+		float surfaceMoveLimit{ 0.0f };      // how far waves may move the water surface itself (units); 0 = lighting only (no seams/holes)
 		bool  followWind{ true };            // waves travel with the weather's wind direction
 		float windDirectionOffset{ 0.0f };   // degrees added to the game's wind direction
 		std::array<WaterLook, 6> waterClassLooks{ {
@@ -115,7 +115,15 @@ namespace wp
 		float sunHighlight{ 0.5f };         // brightness of the sun's reflection
 		float surfaceRoughness{ 0.06f };    // 0.02 glassy calm water ... 0.15 choppy
 		float foamStrength{ 1.0f };         // multiplies every kind of water's foam
-		float foamScale{ 90.0f };           // size of the foam patches (units)
+		float foamScale{ 300.0f };          // world size of one tile of the foam texture (units)
+		float foamLifetime{ 8.0f };         // seconds for lingering foam to halve
+		float foamTurbulence{ 1.0f };       // foam from churning water (wakes, craters, landings)
+		float foamImpacts{ 1.0f };          // foam dropped by explosions and bodies landing
+		float shoreFoam{ 1.0f };            // strip of foam where water meets shores, rocks, legs (0 = off)
+		float shoreFoamWidth{ 10.0f };      // water depth the shore strip reaches (units)
+		float waveGroups{ 0.6f };           // swell comes in sets: some areas calmer, some bigger (0 = uniform)
+		float waveGroupSize{ 3000.0f };     // size of those areas (units)
+		float crestWarp{ 90.0f };           // bends wave crests so they are not ruler-straight (units, 0 = off)
 		float foamAmount{ 0.15f };          // foam when [WaterTypes] AutoDetect=0
 		float subsurfaceStrength{ 1.2f };
 		float subsurfaceColor[3]{ 0.22f, 0.42f, 0.22f };

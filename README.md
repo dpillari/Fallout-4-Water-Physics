@@ -107,9 +107,17 @@ Engine-specific items in `src/plugin/GameGlue.cpp`:
   from the game's water type at the player, scaled by the weather's wind strength and travelling
   in its direction. Each new water type and the class it got is written to the log; correct any
   with `Overrides=Plugin:FormID=Class`. `AutoDetect=0` uses the fixed `[Swell]` values instead.
-- Foam (`[Look]` `FoamStrength`, `FoamScale`; amount per kind of water in `[WaterTypes]`): white
-  water on wave crests, choppy water, wakes and explosion waves, streaking along the current on
-  rivers. The sea is foamy, rivers semi-foamy, still water has none; wind adds whitecaps.
+- Foam (`[Look]` `FoamStrength`, `FoamScale`, `FoamLifetime`, `FoamTurbulence`, `FoamImpacts`,
+  `ShoreFoam`; amount per kind of water in `[WaterTypes]`): foam left behind breaking swell
+  crests, lingering foam from wakes, craters, landings and explosion rings (simulated, dies away
+  unevenly over `FoamLifetime`), river streaks, and a moving strip where water meets shores and
+  objects. The amount of foam erodes a foam texture (`Foam.bin`, made by
+  `tools/make_foam_texture.py`), so foam goes from solid white to lace to veins to specks as it
+  dies. Lingering foam, uneven decay, the fresh/old texture mix and the contact strip follow the
+  approach of emilje/godot-water-shader (MIT).
+- `SurfaceMoveLimit` (`[WaterTypes]`, default 0): waves are lighting only by default. Moving the
+  surface makes the game's overlapping water meshes disagree (box outlines, flat holes).
+  `WaveGroups` and `CrestWarp` make the swell come in sets with bent crests.
 - `PhysicalSunAndFresnel` (`[Look]`): physically based reflections (about 2% looking straight down,
   a mirror at grazing angles) and a microfacet sun highlight whose softness follows the waves.
   Tune with `ReflectionStrength`, `SunHighlight` and `SurfaceRoughness`; 0 = the game's own.

@@ -72,6 +72,7 @@ namespace wp
 		};
 		shift(_h);
 		shift(_v);
+		if (_f.size() == _h.size()) shift(_f);
 
 		_originX = newOX;
 		_originY = newOY;
@@ -301,5 +302,60 @@ namespace wp
 	{
 		std::fill(_h.begin(), _h.end(), 0.0f);
 		std::fill(_v.begin(), _v.end(), 0.0f);
+	}
+
+	void WaterSim::FoamStep(float a_decay, float a_gain, float a_threshold, float a_spread)
+	{
+		const int n = _s.gridSize;
+		if (_f.size() != _h.size()) { _f.assign(_h.size(), 0.0f); _f2.assign(_h.size(), 0.0f); }
+		const int   ox = static_cast<int>(std::lround(_originX / _s.cellSize));
+		const int   oy = static_cast<int>(std::lround(_originY / _s.cellSize));
+		const float logDecay = std::log(std::clamp(a_decay, 1e-6f, 1.0f));
+		for (int y = 0; y < n; ++y) {
+			for (int x = 0; x < n; ++x) {
+				const int   i = Idx(x, y);
+				const float avg = 0.25f * (At(_f, x - 1, y) + At(_f, x + 1, y) + At(_f, x, y - 1) + At(_f, x, y + 1));
+				float       f = _f[i] + a_spread * (avg - _f[i]);
+				const float speed = std::fabs(_v[i]);
+				if (speed > a_threshold) f += a_gain * (speed - a_threshold);
+				// Uneven decay (fixed to the world, not the grid): foam dies faster in some
+				// spots than others, so a patch tears into lace instead of fading evenly.
+				const std::uint32_t wx = static_cast<std::uint32_t>(x + ox), wy = static_cast<std::uint32_t>(y + oy);
+				std::uint32_t       hsh = wx * 73856093u ^ wy * 19349663u;
+				hsh = (hsh ^ (hsh >> 13)) * 1274126177u;
+				const float r = static_cast<float>((hsh >> 8) & 0xFFFF) / 65535.0f;
+				f *= std::exp(logDecay * (0.4f + 1.2f * r));
+				_f2[i] = std::isfinite(f) ? std::clamp(f, 0.0f, 1.5f) : 0.0f;
+			}
+		}
+		_f.swap(_f2);
+	}
+
+	void WaterSim::AddFoam(float a_worldX, float a_worldY, float a_radius, float a_amount)
+	{
+		AddFoamRing(a_worldX, a_worldY, 0.0f, a_radius, a_amount);
+	}
+
+	// Gaussian band of foam at distance a_radius (0 = a soft disc of radius a_width).
+	void WaterSim::AddFoamRing(float a_worldX, float a_worldY, float a_radius, float a_width, float a_amount)
+	{
+		const int n = _s.gridSize;
+		if (_f.size() != _h.size()) { _f.assign(_h.size(), 0.0f); _f2.assign(_h.size(), 0.0f); }
+		const float w = std::max(a_width, _s.cellSize);
+		const float reach = a_radius + 2.0f * w;
+		const int   x0 = std::max(0, static_cast<int>((a_worldX - reach - _originX) / _s.cellSize));
+		const int   x1 = std::min(n - 1, static_cast<int>((a_worldX + reach - _originX) / _s.cellSize));
+		const int   y0 = std::max(0, static_cast<int>((a_worldY - reach - _originY) / _s.cellSize));
+		const int   y1 = std::min(n - 1, static_cast<int>((a_worldY + reach - _originY) / _s.cellSize));
+		for (int y = y0; y <= y1; ++y) {
+			for (int x = x0; x <= x1; ++x) {
+				const float cx = _originX + (x + 0.5f) * _s.cellSize - a_worldX;
+				const float cy = _originY + (y + 0.5f) * _s.cellSize - a_worldY;
+				const float d = (std::sqrt(cx * cx + cy * cy) - a_radius) / w;
+				if (d * d > 4.0f) continue;
+				float& f = _f[Idx(x, y)];
+				f = std::min(1.5f, f + a_amount * std::exp(-d * d));
+			}
+		}
 	}
 }
