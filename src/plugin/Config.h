@@ -161,6 +161,12 @@ namespace wp
 		float                   objectSplashes{ 1.0f };  // loose objects falling into water: rings by weight and speed (0 = off)
 		float                   floatingRipples{ 1.0f }; // ripples around objects floating in water (0 = off)
 		float                   objectMaxDistance{ 2500.0f };
+		bool                    shaderSplashes{ true };   // GPU-drawn splashes for bullets and explosions
+		float                   splashMist{ 1.0f };       // mist cloud after big splashes (0 = none)
+		float                   splashBrightness{ 1.0f };
+		float                   bulletSplashHeight{ 40.0f };
+		float                   grenadeSplashHeight{ 450.0f };
+		float                   nukeSplashHeight{ 1000.0f };
 		float                   headHeight{ 115.0f };
 		int                     underwaterDebug{ 0 };
 		int                     underwaterCameraSource{ 0 };

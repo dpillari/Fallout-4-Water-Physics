@@ -556,6 +556,9 @@ namespace wp::d3d
 				if (g_lastSimFrame.exchange(f) != f) render::Frame(a_s.ctx);
 			}
 
+			// Splashes go in right after the water: at the first other draw that follows it.
+			if (!water && g_injectOn) render::DrawSplashesIfPending(a_s.ctx);
+
 			if (!a_s.skip && water && g_injectOn && cfg.injectEnabled) {
 				a_s.injected = render::BindForWaterDraw(a_s.ctx, st.vs, st.ps, st.vsPtr, st.psPtr, a_s.restore);
 				if (a_s.injected) ++g_injectedDraws;
@@ -564,7 +567,10 @@ namespace wp::d3d
 
 		void EndDraw(DrawScope& a_s)
 		{
-			if (a_s.injected) render::AfterWaterDraw(a_s.ctx, a_s.restore);
+			if (a_s.injected) {
+				render::AfterWaterDraw(a_s.ctx, a_s.restore);
+				render::NoteWaterDraw(a_s.ctx);
+			}
 			if (a_s.underwater) render::AfterUnderwater(a_s.ctx, a_s.restore);
 		}
 
@@ -905,6 +911,7 @@ namespace wp::d3d
 
 	void SetVSRaw(ID3D11DeviceContext* a_ctx, ID3D11VertexShader* a_vs) { o_VSSetShader(a_ctx, a_vs, nullptr, 0); }
 	void SetPSRaw(ID3D11DeviceContext* a_ctx, ID3D11PixelShader* a_ps) { o_PSSetShader(a_ctx, a_ps, nullptr, 0); }
+	void DrawInstancedRaw(ID3D11DeviceContext* a_ctx, UINT a_count, UINT a_inst) { if (o_DrawInstanced) o_DrawInstanced(a_ctx, a_count, a_inst, 0, 0); }
 
 	bool GetBytecode(std::uint64_t a_hash, const void** a_data, std::size_t* a_size)
 	{

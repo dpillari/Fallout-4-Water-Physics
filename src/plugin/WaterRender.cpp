@@ -201,6 +201,37 @@ namespace wp::render
 		bool                                  g_havePlayer{ false };
 		Vec3                                  g_lastPlayer;
 		std::mt19937                          g_rng{ 1234 };
+
+		// ---- Shader splashes (Shaders/Splash.hlsl) ----
+		struct Splash
+		{
+			float x, y, z, start, height, seed, kind, bright;
+		};
+		struct DelayedRipple
+		{
+			float x, y, due, radius, strength;
+		};
+		constexpr int                          kMaxSplash = 32;
+		constexpr UINT                         kSplashPer = 256;  // must match Splash.hlsl
+		constexpr UINT                         kSplashCBSlot = 13;
+		std::mutex                             g_splashMutex;
+		std::vector<Splash>                    g_splashNew;   // from game threads, not started yet
+		std::vector<Splash>                    g_splashes;    // render thread
+		std::vector<DelayedRipple>             g_delayed;     // render thread
+		ComPtr<ID3D11VertexShader>             g_splashVS;
+		ComPtr<ID3D11PixelShader>              g_splashPS;
+		ComPtr<ID3D11Buffer>                   g_splashCB;
+		ComPtr<ID3D11BlendState>               g_splashBlend;
+		ComPtr<ID3D11DepthStencilState>        g_splashDepth;
+		ComPtr<ID3D11RasterizerState>          g_splashRaster;
+		ComPtr<ID3D11RenderTargetView>         g_splashRTV;
+		ComPtr<ID3D11DepthStencilView>         g_splashDSV;
+		bool                                   g_splashPending{ false };
+		std::uint64_t                          g_splashFrame{ ~0ull };
+		std::uint32_t                          g_splashSeed{ 1 };
+		std::atomic<int>                       g_splashDrawn{ 0 };
+		std::atomic<int>                       g_splashSpawned{ 0 };
+		int                                    g_splashLogged{ 0 };
 		bool                                  g_dirty{ false };
 
 		std::unordered_map<std::uint64_t, ComPtr<ID3D11VertexShader>> g_replVS;
@@ -566,6 +597,88 @@ namespace wp::render
 			log::info("foam texture loaded: {}x{}, {} mips", size, size, mipCount);
 		}
 
+		void CreateSplashStates()
+		{
+			D3D11_BUFFER_DESC bd{};
+			bd.ByteWidth = (kMaxSplash * 2 + 1) * 16;
+			bd.Usage = D3D11_USAGE_DYNAMIC;
+			bd.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
+			bd.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
+			g_dev->CreateBuffer(&bd, nullptr, &g_splashCB);
+			D3D11_BLEND_DESC bl{};
+			auto& rt = bl.RenderTarget[0];
+			rt.BlendEnable = TRUE;
+			rt.SrcBlend = D3D11_BLEND_ONE;  // premultiplied alpha
+			rt.DestBlend = D3D11_BLEND_INV_SRC_ALPHA;
+			rt.BlendOp = D3D11_BLEND_OP_ADD;
+			rt.SrcBlendAlpha = D3D11_BLEND_ZERO;
+			rt.DestBlendAlpha = D3D11_BLEND_ONE;
+			rt.BlendOpAlpha = D3D11_BLEND_OP_ADD;
+			rt.RenderTargetWriteMask = D3D11_COLOR_WRITE_ENABLE_RED | D3D11_COLOR_WRITE_ENABLE_GREEN | D3D11_COLOR_WRITE_ENABLE_BLUE;
+			g_dev->CreateBlendState(&bl, &g_splashBlend);
+			D3D11_DEPTH_STENCIL_DESC ds{};
+			ds.DepthEnable = TRUE;
+			ds.DepthWriteMask = D3D11_DEPTH_WRITE_MASK_ZERO;  // tested against the scene, never written
+			ds.DepthFunc = D3D11_COMPARISON_LESS_EQUAL;
+			g_dev->CreateDepthStencilState(&ds, &g_splashDepth);
+			D3D11_RASTERIZER_DESC rs{};
+			rs.FillMode = D3D11_FILL_SOLID;
+			rs.CullMode = D3D11_CULL_NONE;
+			rs.DepthClipEnable = TRUE;
+			g_dev->CreateRasterizerState(&rs, &g_splashRaster);
+		}
+
+		float SplashLife(const Splash& a_s)
+		{
+			const float v0 = std::sqrt(2.0f * 686.0f * std::max(a_s.height, 5.0f));
+			return 2.0f * v0 / 686.0f * 1.3f + (a_s.kind > 1.5f ? 9.0f : (a_s.kind > 0.5f ? 6.5f : 0.3f));
+		}
+
+		// Render thread, once per frame: start new splashes, schedule the ripples where their
+		// droplets fall back, retire finished ones, upload the list.
+		void SplashFrame(ID3D11DeviceContext* a_ctx)
+		{
+			std::vector<Splash> fresh;
+			{
+				std::lock_guard l(g_splashMutex);
+				fresh.swap(g_splashNew);
+			}
+			std::uniform_real_distribution<float> u(0.0f, 1.0f);
+			for (auto& s : fresh) {
+				s.start = static_cast<float>(g_time);
+				if (s.kind > 0.5f) {
+					const float v0 = std::sqrt(2.0f * 686.0f * s.height);
+					const int   n = s.kind > 1.5f ? 18 : 12;
+					for (int i = 0; i < n; ++i) {
+						const float vr = v0 * (0.08f + 0.42f * u(g_rng)), vz = v0 * (0.25f + 0.7f * u(g_rng));
+						const float tf = 2.0f * vz / 686.0f, a = u(g_rng) * 6.2831853f;
+						g_delayed.push_back({ s.x + std::cos(a) * vr * tf, s.y + std::sin(a) * vr * tf, s.start + tf,
+							std::clamp(s.height * 0.02f, 6.0f, 18.0f), -1.5f });
+					}
+				}
+				if (static_cast<int>(g_splashes.size()) >= kMaxSplash) g_splashes.erase(g_splashes.begin());
+				g_splashes.push_back(s);
+			}
+			std::erase_if(g_splashes, [](const Splash& a_s) { return static_cast<float>(g_time) - a_s.start > SplashLife(a_s); });
+			if (g_splashes.empty() || !g_splashCB) return;
+			D3D11_MAPPED_SUBRESOURCE m{};
+			if (FAILED(a_ctx->Map(g_splashCB.Get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &m))) return;
+			auto*       f = static_cast<float*>(m.pData);
+			const auto& cfg = Config::Get();
+			std::memset(f, 0, (kMaxSplash * 2 + 1) * 16);
+			for (std::size_t i = 0; i < g_splashes.size(); ++i) {
+				const auto& s = g_splashes[i];
+				float*      a = f + i * 4;
+				float*      b = f + (kMaxSplash + i) * 4;
+				a[0] = s.x; a[1] = s.y; a[2] = s.z; a[3] = s.start;
+				b[0] = s.height; b[1] = s.seed; b[2] = s.kind; b[3] = s.bright * cfg.splashBrightness;
+			}
+			float* gl = f + kMaxSplash * 2 * 4;
+			gl[0] = static_cast<float>(g_splashes.size());
+			gl[1] = std::max(cfg.splashMist, 0.0f);
+			a_ctx->Unmap(g_splashCB.Get(), 0);
+		}
+
 		bool CreateHeightTexture(int a_n, ComPtr<ID3D11Texture2D>& a_tex, ComPtr<ID3D11ShaderResourceView>& a_srv)
 		{
 			D3D11_TEXTURE2D_DESC td{};
@@ -735,6 +848,15 @@ namespace wp::render
 				}
 				g_sim->MoveSphere(m.from, m.to, m.radius, m.waterZ, bodyScale(m.radius));
 				if (g_sim2) g_sim2->MoveSphere(m.from, m.to, coarseR(m.radius), m.waterZ, bodyScale(m.radius));
+			}
+			// Droplets from shader splashes landing back in the water.
+			for (auto it = g_delayed.begin(); it != g_delayed.end();) {
+				if (static_cast<float>(g_time) >= it->due) {
+					g_sim->AddImpulse(it->x, it->y, it->radius, it->strength);
+					it = g_delayed.erase(it);
+				} else {
+					++it;
+				}
 			}
 			for (const auto& i : game::DrainImpulses()) {
 				if (i.radius > 0.0f) g_sim->AddImpulse(i.x, i.y, i.radius, i.strength);
@@ -908,6 +1030,7 @@ namespace wp::render
 
 		CreatePlaneStaging();
 		LoadFoamTexture();
+		CreateSplashStates();
 		{
 			D3D11_BUFFER_DESC sb{};
 			sb.ByteWidth = 256;
@@ -926,6 +1049,7 @@ namespace wp::render
 		if (!g_sim || !g_tex) return;
 		++g_frameNo;
 		ResolvePlanes(a_ctx);
+		SplashFrame(a_ctx);
 		const auto now = std::chrono::steady_clock::now();
 		double     dt = std::chrono::duration<double>(now - g_last).count();
 		g_last = now;
@@ -1329,7 +1453,7 @@ namespace wp::render
 				if (hp) camDbg += std::format(" | player feet {:.0f} {:.0f} {:.0f} (shader camera to player {:.0f})", pl.x, pl.y, pl.z, std::hypot(sx - pl.x, sy - pl.y));
 			}
 		}
-		return std::format("underwater: {} (surface {:.0f}, {}) passes={} bubbles={} | camera: {} | {} | sun {}", g_underActive ? "yes" : "no", g_underWaterZ,
+		return std::format("splashes: {} started, {} active, drawn {} frames | ", g_splashSpawned.load(), g_splashes.size(), g_splashDrawn.load()) + std::format("underwater: {} (surface {:.0f}, {}) passes={} bubbles={} | camera: {} | {} | sun {}", g_underActive ? "yes" : "no", g_underWaterZ,
 			game::PlayerWaterDebug(), g_underDraws.exchange(0), g_bubbles.size(), g_camSource, camDbg,
 			sun ? std::format("dir {:.2f} {:.2f} {:.2f} colour {:.2f} {:.2f} {:.2f}", s.dir[0], s.dir[1], s.dir[2], s.color[0], s.color[1], s.color[2]) : std::string("not found"));
 	}
@@ -1363,6 +1487,22 @@ namespace wp::render
 					log::info("underwater shader ready");
 				} else {
 					log::warn("underwater shader not available (vanilla underwater look stays)");
+				}
+				const auto sf = ShaderDir() / "Splash.hlsl";
+				if (std::filesystem::exists(sf) && Config::Get().shaderSplashes) {
+					ComPtr<ID3D11VertexShader> svs;
+					ComPtr<ID3D11PixelShader>  sps;
+					auto                       vc = Compile(sf, "vs_5_0", "VSMain");
+					auto                       pc = Compile(sf, "ps_5_0", "PSMain");
+					if (vc && pc && SUCCEEDED(g_dev->CreateVertexShader(vc->GetBufferPointer(), vc->GetBufferSize(), nullptr, &svs)) &&
+						SUCCEEDED(g_dev->CreatePixelShader(pc->GetBufferPointer(), pc->GetBufferSize(), nullptr, &sps))) {
+						std::lock_guard l(g_replMutex);
+						g_splashVS = svs;
+						g_splashPS = sps;
+						log::info("splash shaders ready");
+					} else {
+						log::warn("splash shaders not available (no shader splashes)");
+					}
 				}
 			}
 			auto       work = [&](std::uint64_t a_hash, bool a_vs) {
@@ -1445,5 +1585,134 @@ namespace wp::render
 	{
 		std::lock_guard l(g_snapMutex);
 		return g_snapshot;
+	}
+
+	// ---- Shader splashes ---------------------------------------------------------------
+	void AddSplash(float a_x, float a_y, float a_waterZ, int a_kind, float a_height)
+	{
+		const auto& cfg = Config::Get();
+		if (!cfg.shaderSplashes || !std::isfinite(a_x) || !std::isfinite(a_waterZ) || a_height < 2.0f) return;
+		std::lock_guard l(g_splashMutex);
+		if (g_splashNew.size() >= 64) return;
+		g_splashSeed = g_splashSeed * 1664525u + 1013904223u;
+		g_splashNew.push_back({ a_x, a_y, a_waterZ, 0.0f, std::min(a_height, 3000.0f),
+			static_cast<float>((g_splashSeed >> 8) & 0xFFFF) / 655.35f, static_cast<float>(a_kind), 1.0f });
+		++g_splashSpawned;
+		if (g_splashLogged++ < 12)
+			log::info("shader splash: {} at {:.0f} {:.0f} (water z {:.0f}), column {:.0f} units", a_kind == 2 ? "mini nuke" : (a_kind == 1 ? "explosion" : "bullet"), a_x, a_y, a_waterZ, a_height);
+	}
+
+	void NoteWaterDraw(ID3D11DeviceContext* a_ctx)
+	{
+		if (g_splashes.empty() || g_splashFrame == g_frameNo || !g_splashVS || !g_splashPS) return;
+		CaptureSceneCamera(a_ctx);
+		ID3D11RenderTargetView* rtv = nullptr;
+		ID3D11DepthStencilView* dsv = nullptr;
+		a_ctx->OMGetRenderTargets(1, &rtv, &dsv);
+		g_splashRTV.Attach(rtv);
+		g_splashDSV.Attach(dsv);
+		g_splashPending = rtv != nullptr;
+	}
+
+	void DrawSplashesIfPending(ID3D11DeviceContext* a_ctx)
+	{
+		if (!g_splashPending) return;
+		g_splashPending = false;
+		g_splashFrame = g_frameNo;
+		if (g_splashes.empty() || !g_splashRTV || !g_splashCB || !g_splashBlend || !g_splashDepth || !g_splashRaster || !g_camCopy || g_camCopyFrame != g_frameNo) return;
+		ID3D11VertexShader* svs = nullptr;
+		ID3D11PixelShader*  sps = nullptr;
+		{
+			std::lock_guard l(g_replMutex);
+			svs = g_splashVS.Get();
+			sps = g_splashPS.Get();
+		}
+		if (!svs || !sps) return;
+		const UINT b = static_cast<UINT>(Config::Get().cbSlot);
+
+		// Save everything this draw touches.
+		ID3D11InputLayout*       il = nullptr;
+		D3D11_PRIMITIVE_TOPOLOGY topo{};
+		ID3D11VertexShader*      vs = nullptr;
+		ID3D11PixelShader*       ps = nullptr;
+		ID3D11HullShader*        hs = nullptr;
+		ID3D11DomainShader*      ds = nullptr;
+		ID3D11GeometryShader*    gs = nullptr;
+		ID3D11Buffer*            vsCB[3]{};
+		ID3D11Buffer*            psCB11 = nullptr;
+		ID3D11Buffer*            psCB13 = nullptr;
+		ID3D11RasterizerState*   rs = nullptr;
+		ID3D11BlendState*        bs = nullptr;
+		float                    bf[4]{};
+		UINT                     mask = 0;
+		ID3D11DepthStencilState* dss = nullptr;
+		UINT                     sref = 0;
+		ID3D11RenderTargetView*  rtvs[D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT]{};
+		ID3D11DepthStencilView*  dsv = nullptr;
+		a_ctx->IAGetInputLayout(&il);
+		a_ctx->IAGetPrimitiveTopology(&topo);
+		a_ctx->VSGetShader(&vs, nullptr, nullptr);
+		a_ctx->PSGetShader(&ps, nullptr, nullptr);
+		a_ctx->HSGetShader(&hs, nullptr, nullptr);
+		a_ctx->DSGetShader(&ds, nullptr, nullptr);
+		a_ctx->GSGetShader(&gs, nullptr, nullptr);
+		a_ctx->VSGetConstantBuffers(b, 1, &vsCB[0]);
+		a_ctx->VSGetConstantBuffers(12, 1, &vsCB[1]);
+		a_ctx->VSGetConstantBuffers(kSplashCBSlot, 1, &vsCB[2]);
+		a_ctx->PSGetConstantBuffers(b, 1, &psCB11);
+		a_ctx->PSGetConstantBuffers(kSplashCBSlot, 1, &psCB13);
+		a_ctx->RSGetState(&rs);
+		a_ctx->OMGetBlendState(&bs, bf, &mask);
+		a_ctx->OMGetDepthStencilState(&dss, &sref);
+		a_ctx->OMGetRenderTargets(D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT, rtvs, &dsv);
+
+		// Draw.
+		ID3D11Buffer*           cb = g_cb.Get();
+		ID3D11Buffer*           cam = g_camCopy.Get();
+		ID3D11Buffer*           scb = g_splashCB.Get();
+		ID3D11RenderTargetView* myRtv = g_splashRTV.Get();
+		a_ctx->IASetInputLayout(nullptr);
+		a_ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+		d3d::SetVSRaw(a_ctx, svs);
+		d3d::SetPSRaw(a_ctx, sps);
+		a_ctx->HSSetShader(nullptr, nullptr, 0);
+		a_ctx->DSSetShader(nullptr, nullptr, 0);
+		a_ctx->GSSetShader(nullptr, nullptr, 0);
+		a_ctx->VSSetConstantBuffers(b, 1, &cb);
+		a_ctx->VSSetConstantBuffers(12, 1, &cam);
+		a_ctx->VSSetConstantBuffers(kSplashCBSlot, 1, &scb);
+		a_ctx->PSSetConstantBuffers(b, 1, &cb);
+		a_ctx->PSSetConstantBuffers(kSplashCBSlot, 1, &scb);
+		a_ctx->RSSetState(g_splashRaster.Get());
+		a_ctx->OMSetBlendState(g_splashBlend.Get(), nullptr, 0xFFFFFFFF);
+		a_ctx->OMSetDepthStencilState(g_splashDepth.Get(), 0);
+		a_ctx->OMSetRenderTargets(1, &myRtv, g_splashDSV.Get());
+		d3d::DrawInstancedRaw(a_ctx, 6, static_cast<UINT>(g_splashes.size()) * kSplashPer);
+		++g_splashDrawn;
+
+		// Restore.
+		a_ctx->OMSetRenderTargets(D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT, rtvs, dsv);
+		a_ctx->OMSetDepthStencilState(dss, sref);
+		a_ctx->OMSetBlendState(bs, bf, mask);
+		a_ctx->RSSetState(rs);
+		a_ctx->PSSetConstantBuffers(kSplashCBSlot, 1, &psCB13);
+		a_ctx->PSSetConstantBuffers(b, 1, &psCB11);
+		a_ctx->VSSetConstantBuffers(kSplashCBSlot, 1, &vsCB[2]);
+		a_ctx->VSSetConstantBuffers(12, 1, &vsCB[1]);
+		a_ctx->VSSetConstantBuffers(b, 1, &vsCB[0]);
+		a_ctx->GSSetShader(gs, nullptr, 0);
+		a_ctx->DSSetShader(ds, nullptr, 0);
+		a_ctx->HSSetShader(hs, nullptr, 0);
+		d3d::SetPSRaw(a_ctx, ps);
+		d3d::SetVSRaw(a_ctx, vs);
+		a_ctx->IASetPrimitiveTopology(topo);
+		a_ctx->IASetInputLayout(il);
+		auto rel = [](auto*& p) { if (p) { p->Release(); p = nullptr; } };
+		rel(il); rel(vs); rel(ps); rel(hs); rel(ds); rel(gs);
+		for (auto*& p : vsCB) rel(p);
+		rel(psCB11); rel(psCB13); rel(rs); rel(bs); rel(dss); rel(dsv);
+		for (auto*& p : rtvs) rel(p);
+		g_splashRTV.Reset();
+		g_splashDSV.Reset();
 	}
 }

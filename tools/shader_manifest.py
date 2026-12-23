@@ -14,7 +14,7 @@ def fnv(data, h=0xcbf29ce484222325):
 
 root = sys.argv[1] if len(sys.argv) > 1 else 'dist/Data/F4SE/Plugins/WaterPhysics/Shaders'
 inc = open(os.path.join(root, 'WaterInject.hlsli'), 'rb').read()
-files = [os.path.join(root, 'Underwater.hlsl')] + sorted(
+files = [os.path.join(root, 'Underwater.hlsl'), os.path.join(root, 'Splash.hlsl')] + sorted(
     os.path.join(root, 'replace', f) for f in os.listdir(os.path.join(root, 'replace')) if f.endswith('.hlsl'))
 out = os.path.join(root, 'compiled')
 os.makedirs(out, exist_ok=True)

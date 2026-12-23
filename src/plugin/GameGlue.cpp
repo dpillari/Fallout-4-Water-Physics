@@ -403,6 +403,8 @@ namespace wp::game
 			if (!render::WaterHeightNear(Vec3{ a_at.x, a_at.y, a_at.z }, waterZ) || std::fabs(a_at.z - waterZ) > 25.0f) return;
 			const float k = cfg.bulletSplash;
 			PushImpulse({ a_at.x, a_at.y, 15.0f, -4.0f * k, 70.0f, 7.0f * k });
+			const float vary = 0.75f + 0.5f * std::fabs(std::sin(a_at.x * 0.37f + a_at.y * 0.71f));
+			render::AddSplash(a_at.x, a_at.y, waterZ, 0, cfg.bulletSplashHeight * vary * std::sqrt(k));
 		}
 
 		template <std::size_t I>
@@ -487,6 +489,12 @@ namespace wp::game
 				// anything bigger 2x, smaller blasts down to half.
 				const float ring = cfg.explosionWaveHeight * std::clamp(1.0f + (blast - 500.0f) / 350.0f, 0.5f, 2.0f) * std::max(prox, 0.25f) * cfg.explosionSplash;
 				PushImpulse({ e.x, e.y, std::min(r * 0.5f, 120.0f), -8.0f * prox * cfg.explosionSplash, r, depth, ring });
+				{
+					const bool  nuke = blast >= 700.0f;
+					const float col = (nuke ? cfg.nukeSplashHeight : cfg.grenadeSplashHeight * std::clamp(blast / 500.0f, 0.4f, 1.3f)) *
+					                  std::max(prox, 0.3f) * std::sqrt(std::max(cfg.explosionSplash, 0.0f));
+					render::AddSplash(e.x, e.y, waterZ, nuke ? 2 : 1, col);
+				}
 				log::info("explosion splash: blast radius {:.0f}, {:.0f} units above water, crater r {:.0f} depth {:.0f}, ring waves {:.0f}", blast, above, r, depth, ring);
 			}
 		}

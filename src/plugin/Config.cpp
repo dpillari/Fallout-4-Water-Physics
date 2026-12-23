@@ -222,6 +222,12 @@ namespace wp
 		objectSplashes = ReadF("Splashes", "ObjectSplashes", objectSplashes);
 		floatingRipples = ReadF("Splashes", "FloatingRipples", floatingRipples);
 		objectMaxDistance = ReadF("Splashes", "ObjectMaxDistance", objectMaxDistance);
+		shaderSplashes = ReadB("Splashes", "ShaderSplashes", shaderSplashes);
+		splashMist = ReadF("Splashes", "SplashMist", splashMist);
+		splashBrightness = ReadF("Splashes", "SplashBrightness", splashBrightness);
+		bulletSplashHeight = ReadF("Splashes", "BulletSplashHeight", bulletSplashHeight);
+		grenadeSplashHeight = ReadF("Splashes", "GrenadeSplashHeight", grenadeSplashHeight);
+		nukeSplashHeight = ReadF("Splashes", "NukeSplashHeight", nukeSplashHeight);
 		headHeight = ReadF("Underwater", "HeadHeight", headHeight);
 		underwaterDebug = ReadI("Underwater", "Debug", underwaterDebug);
 		underwaterCameraSource = ReadI("Underwater", "CameraSource", underwaterCameraSource);

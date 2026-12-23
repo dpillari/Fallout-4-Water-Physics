@@ -28,9 +28,11 @@ jobs:
           # Same macros the plugin passes with the default ini (slots t64-t67, s15, b11).
           $defs = @("/D","WP_SRV_REG=t64","/D","WP_SRV2_REG=t65","/D","WP_SRV3_REG=t66","/D","WP_SRV4_REG=t67","/D","WP_SAMP_REG=s15","/D","WP_CB_REG=b11")
           $failed = 0; $ok = 0
-          $list = @(Get-Item "$root/Underwater.hlsl") + @(Get-ChildItem "$root/replace" -Filter *.hlsl)
+          $list = @(Get-Item "$root/Underwater.hlsl") + @(Get-Item "$root/Splash.hlsl") + @(Get-ChildItem "$root/replace" -Filter *.hlsl)
           foreach ($f in $list) {
-            if ($f.Name.StartsWith("tess_")) {
+            if ($f.Name -eq "Splash.hlsl") {
+              $jobs = @(@("vs_5_0","VSMain"), @("ps_5_0","PSMain"))
+            } elseif ($f.Name.StartsWith("tess_")) {
               $jobs = @(@("vs_5_0","VSMain"), @("hs_5_0","HSMain"), @("ds_5_0","DSMain"), @("ds_5_0","DSMainGS"), @("gs_5_0","GSMain"))
             } elseif ($f.Name.StartsWith("vs_")) {
               $jobs = @(,@("vs_5_0","main"))
@@ -117,3 +119,13 @@ jobs:
           gh release delete latest --yes --cleanup-tag 2>$null
           $notes = "Automatic build of $($env:GITHUB_SHA.Substring(0,7)). Install WaterPhysics.zip with your mod manager (it contains Data/...)."
           gh release create latest WaterPhysics.zip --title "WaterPhysics (latest build)" --notes $notes --target $env:GITHUB_SHA
+
+      - name: Publish test build (other branches)
+        if: github.ref != 'refs/heads/main' && github.event_name == 'push'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $tag = "test-$($env:GITHUB_REF_NAME)"
+          gh release delete $tag --yes --cleanup-tag 2>$null
+          gh release create $tag WaterPhysics.zip --prerelease --title "WaterPhysics test: $($env:GITHUB_REF_NAME)" --notes "Test build of $($env:GITHUB_SHA.Substring(0,7))" --target $env:GITHUB_SHA

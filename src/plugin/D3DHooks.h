@@ -37,6 +37,7 @@ namespace wp::d3d
 	// Call the original (unhooked) setters, for binding replacement shaders.
 	void SetVSRaw(ID3D11DeviceContext* a_ctx, ID3D11VertexShader* a_vs);
 	void SetPSRaw(ID3D11DeviceContext* a_ctx, ID3D11PixelShader* a_ps);
+	void DrawInstancedRaw(ID3D11DeviceContext* a_ctx, UINT a_count, UINT a_inst);
 
 	// Bytecode of a shader seen by CreateVertexShader / CreatePixelShader.
 	bool GetBytecode(std::uint64_t a_hash, const void** a_data, std::size_t* a_size);

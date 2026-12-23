@@ -57,6 +57,11 @@ namespace wp::render
 	void        AfterUnderwater(ID3D11DeviceContext* a_ctx, Restore& a_r);
 	std::string UnderwaterStatus();
 
+	// Shader splashes. AddSplash: any thread. kind 0 bullet, 1 grenade, 2 mini nuke.
+	void AddSplash(float a_x, float a_y, float a_waterZ, int a_kind, float a_height);
+	void NoteWaterDraw(ID3D11DeviceContext* a_ctx);          // after an injected water draw
+	void DrawSplashesIfPending(ID3D11DeviceContext* a_ctx);  // before any other draw
+
 	void ReloadShaders();
 	void ReplacementCounts(int& a_vs, int& a_ps, int& a_tess);  // compiled & ready
 	std::uint64_t TakeTessDrawCount();  // tessellated water draws since last call
