@@ -114,9 +114,9 @@ namespace wp
 		float reflectionStrength{ 1.0f };   // 1 = physically correct reflections
 		float sunHighlight{ 0.5f };         // brightness of the sun's reflection
 		float surfaceRoughness{ 0.06f };    // 0.02 glassy calm water ... 0.15 choppy
-		float foamStrength{ 1.0f };         // multiplies every kind of water's foam
+		float foamStrength{ 0.6f };         // multiplies every kind of water's foam
 		float foamScale{ 300.0f };          // world size of one tile of the foam texture (units)
-		float foamLifetime{ 8.0f };         // seconds for lingering foam to halve
+		float foamLifetime{ 3.0f };         // seconds for lingering foam to halve
 		float foamTurbulence{ 1.0f };       // foam from churning water (wakes, craters, landings)
 		float foamImpacts{ 1.0f };          // foam dropped by explosions and bodies landing
 		float shoreFoam{ 1.0f };            // strip of foam where water meets shores, rocks, legs (0 = off)

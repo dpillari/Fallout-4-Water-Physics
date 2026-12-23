@@ -138,7 +138,7 @@ float WP_SwellSet(float2 p, float4 sw, float4 sw2, float4 ph0, float4 ph1, out f
 		// a point (pi/2 - ph) / 2pi of a period ago. Only waves steep enough to break.
 		const float age   = frac((1.5707963 - ph) / 6.2831853);
 		const float steep = amp * k * sw.x * gamp / 4.0;            // ~ wave height x wavenumber
-		trail += amp * exp(-age * 4.0) * smoothstep(0.015, 0.07, steep);
+		trail += amp * exp(-age * 7.0) * smoothstep(0.015, 0.07, steep);
 	}
 	wpCrestOut = crest / max(norm, 1e-4) * grp;
 	wpTrailOut = trail / max(norm, 1e-4) * grp * grp;
