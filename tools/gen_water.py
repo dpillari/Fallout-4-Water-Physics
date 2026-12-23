@@ -5,6 +5,7 @@ Usage:
   python gen_water.py extracted/ShadersFX/Shaders011.fxp out
   (copy out/Shaders/replace/* and the two lines of out/ini_lines.txt into the mod)
   python patch_sun.py out/Shaders/replace   (physical Fresnel + sun highlight hooks)
+  (the foam call is part of END_CODE below; tools/patch_foam.py adds it to older output)
 
 Outputs (to argv[2]):
   Shaders/replace/vs_<HASH>.hlsl, ps_<HASH>.hlsl  - decompiled + physics injected
@@ -63,6 +64,7 @@ END_CODE = [
     'o0.xyz = WP_Caustics(o0.xyz, v{p}.xyz, cb0[3].rgb * max(cb0[2].w, 0.0));  // light patterns on the bottom',
     'o0.xyz = WP_DepthColor(o0.xyz, length(v{p}.xyz));  // shallow/deep tint by water thickness',
     'o0.xyz += WP_SunEffects(normalize(-v{k}.xyz), cb12[0], cb12[1], cb12[2], cb0[2], cb0[3]);  // glitter + light through waves',
+    'o0.xyz = WP_Foam(o0.xyz, normalize(-v{k}.xyz), cb12[0], cb12[1], cb12[2], cb0[2], cb0[3]);  // white water',
 ]
 DEPTH_CODE = ['wpSceneDist = {d}; wpHaveDepth = true;  // camera -> scene behind the water']
 

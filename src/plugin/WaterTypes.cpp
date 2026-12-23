@@ -224,6 +224,8 @@ namespace wp::watertype
 			target.height *= std::max(wMul, 0.1f);
 			target.speed *= std::clamp(1.0f + 0.4f * cfg.waterTypeWindEffect * (wind - 0.45f), 0.6f, 1.4f);
 			target.roughness *= std::clamp(1.0f + 0.6f * cfg.waterTypeWindEffect * (wind - 0.45f), 0.7f, 1.5f);
+			// Whitecaps need wind: little foam in still air, lots in a storm.
+			target.foam *= std::clamp(1.0f + cfg.waterTypeWindEffect * (1.6f * wind - 0.72f), 0.25f, 1.8f);
 		}
 
 		std::lock_guard l(g_mutex);
@@ -236,6 +238,8 @@ namespace wp::watertype
 		const float k = 1.0f - std::exp(-std::max(a_dt, 0.0f) / 3.0f);
 		g_current.height = Approach(g_current.height, target.height, k);
 		g_current.roughness = Approach(g_current.roughness, target.roughness, k);
+		g_current.foam = Approach(g_current.foam, target.foam, k);
+		g_current.streak = Approach(g_current.streak, target.streak, k);
 		// Wave shape is not blended here: blending wavelength, direction or speed makes the
 		// pattern race across the water. WaterRender cross-fades to a new pattern instead.
 		g_current.shortest = target.shortest;

@@ -46,6 +46,7 @@ cbuffer WaterPhysicsCB : register(WP_CB_REG)
 	float4 wpSwellPhA[2]; // per-wave phase (radians) of the current pattern, from the plugin (8 waves)
 	float4 wpSwellPhB[2]; // per-wave phase of the incoming pattern
 	float4 wpSwellMix;    // x: cross-fade 0 (current) .. 1 (incoming), yz: anchor world XY the phases are relative to
+	float4 wpFoam;        // x: foam amount (kind of water x wind x strength), y: pattern size (units), z: river streaks 0..1, w: flow speed
 };
 
 // Per-pixel values handed from the normal hook to the end-of-shader effects.
@@ -406,6 +407,61 @@ float3 WP_SunEffects(float3 toCam, float4 r0, float4 r1, float4 r2, float4 sunDi
 	const float sss   = wpLook.z * crest * crest * (0.25 + 0.75 * back) * (0.5 + side);
 
 	return sun * (glint + wpSSS.rgb * sss);
+}
+
+// ---- Foam --------------------------------------------------------------------------------
+// White water on wave crests, choppy water, wakes and explosion waves; streaks along the
+// current on rivers. How much depends on the kind of water and the wind (wpFoam.x): the sea
+// is foamy, rivers semi-foamy, still water has none.
+float WP_Hash1(float2 c) { return frac(sin(dot(c, float2(127.1, 311.7))) * 43758.5453); }
+
+float WP_ValueNoise(float2 p)
+{
+	const float2 i = floor(p), f = frac(p);
+	const float2 u = f * f * (3.0 - 2.0 * f);
+	return lerp(lerp(WP_Hash1(i), WP_Hash1(i + float2(1, 0)), u.x),
+	            lerp(WP_Hash1(i + float2(0, 1)), WP_Hash1(i + float2(1, 1)), u.x), u.y);
+}
+
+float WP_Fbm(float2 p)
+{
+	return 0.55 * WP_ValueNoise(p) + 0.3 * WP_ValueNoise(p * 2.03 + 7.1) + 0.15 * WP_ValueNoise(p * 4.11 + 3.7);
+}
+
+float3 WP_Foam(float3 color, float3 toCam, float4 r0, float4 r1, float4 r2, float4 sunDir, float4 sunCol)
+{
+	if (!wpHaveN || wpFoam.x <= 0.0 || wpParams.w <= 0.0) return color;
+	const float t = wpParams.z;
+
+	// Where: wave crests (sharper and steeper = more), chop, and wakes from the simulation.
+	float2 sl;
+	const float h     = WP_Swell(wpXY, sl);
+	const float H     = max(wpSwell.x, 1.0);
+	const float crest = saturate((h / H - 0.3) / 0.7);
+	const float steep = saturate(length(sl) * 2.5);
+	const float wake  = saturate(abs(WP_HeightFine(wpXY)) * 0.12 + abs(WP_HeightCoarse(wpXY)) * wpParams.x * 0.03 - 0.25);
+	float cover = wpFoam.x * (crest * crest * (0.5 + steep) * 1.4 + wpFoam.z * 0.35 * (0.5 + steep)) +
+	              wake * (0.3 + wpFoam.x);
+
+	// Pattern: drifting cloudy patches with a lacy, bubbly edge. On rivers it stretches into
+	// streaks running with the current.
+	const float2 dir = float2(cos(wpSwell.w), sin(wpSwell.w));
+	const float2 q   = wpXY / max(wpFoam.y, 4.0);
+	const float2 qs  = float2(dot(q, dir) * 0.25 - t * wpFoam.w * 0.15, dot(q, float2(-dir.y, dir.x)));
+	const float2 qn  = lerp(q + dir * t * 0.02, qs, saturate(wpFoam.z));
+	const float  n   = WP_Fbm(qn * 0.35 + 3.1);
+	float lace = WP_CausticLayer(qn * 1.3, t * 0.25);
+	lace = lerp(0.45, lace, saturate(1.5 - length(fwidth(qn)) * 3.0));  // far away: soft, no shimmer
+	float foam = saturate((cover - (1.0 - n)) * 3.0);
+	foam *= saturate(0.35 + lace * 1.2);
+
+	// Light: sunlit white plus the surrounding light (dim at night).
+	const float4 n4   = float4(wpN, 1.0);
+	const float3 N    = normalize(float3(dot(r0, n4), dot(r1, n4), dot(r2, n4)));
+	const float3 sun  = sunCol.rgb * max(sunDir.w, 0.0);
+	const float  amb  = dot(color, float3(0.3, 0.59, 0.11));
+	const float3 foamCol = sun * (0.25 + 0.6 * saturate(dot(N, normalize(sunDir.xyz)))) + max(amb * 1.5, 0.02);
+	return lerp(color, foamCol * 0.9, saturate(foam) * 0.85);
 }
 
 // Tessellation factor for an edge between two camera-relative world positions:

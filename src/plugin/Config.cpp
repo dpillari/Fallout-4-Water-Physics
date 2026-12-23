@@ -123,9 +123,10 @@ namespace wp
 			for (int c = 0; c < 6; ++c) {
 				std::stringstream ss(ReadStr("WaterTypes", kNames[c], ""));
 				std::string       tok;
-				float*            f[6]{ &waterClassLooks[c].height, &waterClassLooks[c].shortest, &waterClassLooks[c].longest,
-                    &waterClassLooks[c].speed, &waterClassLooks[c].sharpness, &waterClassLooks[c].roughness };
-				for (int i = 0; i < 6 && std::getline(ss, tok, ','); ++i) {
+				float*            f[8]{ &waterClassLooks[c].height, &waterClassLooks[c].shortest, &waterClassLooks[c].longest,
+                    &waterClassLooks[c].speed, &waterClassLooks[c].sharpness, &waterClassLooks[c].roughness,
+                    &waterClassLooks[c].foam, &waterClassLooks[c].streak };
+				for (int i = 0; i < 8 && std::getline(ss, tok, ','); ++i) {
 					try { *f[i] = std::stof(tok); } catch (...) {}
 				}
 			}
@@ -160,6 +161,9 @@ namespace wp
 		reflectionStrength = ReadF("Look", "ReflectionStrength", reflectionStrength);
 		sunHighlight = ReadF("Look", "SunHighlight", sunHighlight);
 		surfaceRoughness = ReadF("Look", "SurfaceRoughness", surfaceRoughness);
+		foamStrength = ReadF("Look", "FoamStrength", foamStrength);
+		foamScale = ReadF("Look", "FoamScale", foamScale);
+		foamAmount = ReadF("Look", "FoamAmount", foamAmount);
 		subsurfaceStrength = ReadF("Look", "SubsurfaceStrength", subsurfaceStrength);
 		{
 			std::stringstream ss(ReadStr("Look", "SubsurfaceColor", ""));

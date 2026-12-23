@@ -62,6 +62,7 @@ namespace wp::render
 			float swellPhA[8];     // per-wave phases of the current pattern (radians)
 			float swellPhB[8];     // per-wave phases of the incoming pattern
 			float swellMix[4];     // cross-fade 0..1, anchor x, anchor y, -
+			float foam[4];         // amount, pattern size, river streaks, flow speed
 		};
 
 		// ---- Swell patterns -------------------------------------------------------------
@@ -266,7 +267,13 @@ namespace wp::render
 				wl.sharpness = cfg.swellSharpness;
 				wl.roughness = cfg.surfaceRoughness;
 				wl.angle = cfg.windAngle * kDeg;
+				wl.foam = cfg.foamAmount;
+				wl.streak = 0.0f;
 			}
+			d.foam[0] = std::max(wl.foam * cfg.foamStrength, 0.0f);
+			d.foam[1] = cfg.foamScale;
+			d.foam[2] = std::clamp(wl.streak, 0.0f, 1.0f);
+			d.foam[3] = wl.speed;
 			{
 				SwellShape target;
 				target.shortest = wl.shortest;

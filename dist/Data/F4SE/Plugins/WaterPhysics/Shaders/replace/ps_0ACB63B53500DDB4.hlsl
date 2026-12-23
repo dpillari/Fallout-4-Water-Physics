@@ -288,6 +288,7 @@ void main(float4 in_v0 : SV_POSITION,
   o0.xyz = WP_Caustics(o0.xyz, v1.xyz, cb0[3].rgb * max(cb0[2].w, 0.0));  // light patterns on the bottom
   o0.xyz = WP_DepthColor(o0.xyz, length(v1.xyz));  // shallow/deep tint by water thickness
   o0.xyz += WP_SunEffects(normalize(-v7.xyz), cb12[0], cb12[1], cb12[2], cb0[2], cb0[3]);  // glitter + light through waves
+  o0.xyz = WP_Foam(o0.xyz, normalize(-v7.xyz), cb12[0], cb12[1], cb12[2], cb0[2], cb0[3]);  // white water
   // <<< WaterPhysics
   o0.w = 0.0;
   out_o0 = o0;

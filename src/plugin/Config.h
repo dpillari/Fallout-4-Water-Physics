@@ -34,6 +34,8 @@ namespace wp
 		float sharpness{ 2.5f };   // crest sharpness (1 = sine)
 		float roughness{ 0.06f };  // surface roughness (sun highlight / Fresnel)
 		float angle{ 0.6f };       // direction the waves travel (radians)
+		float foam{ 0.0f };        // white water: 0 none .. 1 very foamy
+		float streak{ 0.0f };      // foam streaks along the current (rivers): 0..1
 	};
 
 	struct WaterTypeOverride
@@ -95,12 +97,12 @@ namespace wp
 		bool  followWind{ true };            // waves travel with the weather's wind direction
 		float windDirectionOffset{ 0.0f };   // degrees added to the game's wind direction
 		std::array<WaterLook, 6> waterClassLooks{ {
-			{ 2.0f, 60.0f, 250.0f, 0.5f, 1.2f, 0.03f },     // Calm
-			{ 4.0f, 80.0f, 450.0f, 0.6f, 1.4f, 0.04f },     // Pond
-			{ 1.5f, 60.0f, 300.0f, 0.4f, 1.1f, 0.05f },     // Swamp
-			{ 7.0f, 80.0f, 550.0f, 1.3f, 1.6f, 0.06f },     // River
-			{ 12.0f, 120.0f, 1000.0f, 0.8f, 1.8f, 0.05f },  // Lake
-			{ 80.0f, 300.0f, 4500.0f, 0.9f, 2.3f, 0.09f },  // Ocean
+			{ 2.0f, 60.0f, 250.0f, 0.5f, 1.2f, 0.03f, 0.6f, 0.0f, 0.0f },     // Calm
+			{ 4.0f, 80.0f, 450.0f, 0.6f, 1.4f, 0.04f, 0.6f, 0.0f, 0.0f },     // Pond
+			{ 1.5f, 60.0f, 300.0f, 0.4f, 1.1f, 0.05f, 0.6f, 0.0f, 0.0f },     // Swamp
+			{ 7.0f, 80.0f, 550.0f, 1.3f, 1.6f, 0.06f, 0.6f, 0.45f, 1.0f },    // River
+			{ 12.0f, 120.0f, 1000.0f, 0.8f, 1.8f, 0.05f, 0.6f, 0.12f, 0.0f }, // Lake
+			{ 80.0f, 300.0f, 4500.0f, 0.9f, 2.3f, 0.09f, 0.6f, 0.9f, 0.0f },  // Ocean
 		} };
 		std::vector<WaterTypeOverride> waterTypeOverrides;
 
@@ -111,6 +113,9 @@ namespace wp
 		float reflectionStrength{ 1.0f };   // 1 = physically correct reflections
 		float sunHighlight{ 0.5f };         // brightness of the sun's reflection
 		float surfaceRoughness{ 0.06f };    // 0.02 glassy calm water ... 0.15 choppy
+		float foamStrength{ 1.0f };         // multiplies every kind of water's foam
+		float foamScale{ 60.0f };           // size of the foam pattern (units)
+		float foamAmount{ 0.15f };          // foam when [WaterTypes] AutoDetect=0
 		float subsurfaceStrength{ 1.2f };
 		float subsurfaceColor[3]{ 0.22f, 0.42f, 0.22f };
 
